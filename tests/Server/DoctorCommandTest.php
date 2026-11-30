@@ -262,3 +262,76 @@ it('reports a capped, non-evicting queue Redis', function (): void {
 
     $this->artisan('watchtower:doctor')->expectsOutputToContain('Capped at 1024 MB with noeviction')->assertSuccessful();
 });
+
+describe('Claude MCP advisory (relay mode)', function (): void {
+    beforeEach(function (): void {
+        config()->set('watchtower.mode', 'relay');
+        $this->home = sys_get_temp_dir().'/wt-doctor-home-'.uniqid();
+        @mkdir($this->home, 0777, true);
+        $this->savedEnv = ['WATCHTOWER_TOKEN' => getenv('WATCHTOWER_TOKEN'), 'HOME' => getenv('HOME')];
+        putenv('WATCHTOWER_TOKEN');
+        putenv('HOME='.$this->home);
+    });
+
+    afterEach(function (): void {
+        foreach ($this->savedEnv as $key => $value) {
+            putenv($value === false ? $key : "{$key}={$value}");
+        }
+        @unlink(base_path('.mcp.json'));
+        @unlink($this->home.'/.watchtower/token');
+        @rmdir($this->home.'/.watchtower');
+        @rmdir($this->home);
+    });
+
+    $mcp = fn (array $servers) => file_put_contents(base_path('.mcp.json'), json_encode(['mcpServers' => $servers]));
+    $entry = fn (string $url, string $auth = 'Bearer ${WATCHTOWER_TOKEN}') => ['type' => 'http', 'url' => $url, 'headers' => ['Authorization' => $auth]];
+
+    it('points at connect.md when .mcp.json has no watchtower entry', function (): void {
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain("No watchtower entry in .mcp.json. Ask Claude to connect this repo to Watchtower (the skill's connect.md), or run: claude mcp add --transport http --scope project watchtower http://watchtower.test/mcp/42 --header 'Authorization: Bearer \${WATCHTOWER_TOKEN}'")
+            ->assertExitCode(0);
+    });
+
+    it('flags an entry that commits a literal token', function () use ($mcp, $entry): void {
+        $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop', 'Bearer abc123')]);
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('watchtower in .mcp.json does not send Bearer ${WATCHTOWER_TOKEN}')
+            ->assertExitCode(0);
+    });
+
+    it('flags entries on another host than the DSN', function () use ($mcp, $entry): void {
+        $mcp(['watchtower' => $entry('https://elsewhere.example/mcp/shop')]);
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('point at another host than the DSN (http://watchtower.test)')
+            ->assertExitCode(0);
+    });
+
+    it('asks for a token when the entries are fine but none is set', function () use ($mcp, $entry): void {
+        $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop'), 'watchtower-demo' => $entry('http://watchtower.test/mcp/shop-demo')]);
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop, watchtower-demo → http://watchtower.test/mcp/shop-demo. WATCHTOWER_TOKEN is not set')
+            ->assertExitCode(0);
+    });
+
+    it('is quiet when the entries are fine and ~/.watchtower/token exists', function () use ($mcp, $entry): void {
+        $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop')]);
+        mkdir($this->home.'/.watchtower');
+        file_put_contents($this->home.'/.watchtower/token', 'wt_pat_x');
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop.')
+            ->doesntExpectOutputToContain('WATCHTOWER_TOKEN is not set')
+            ->assertExitCode(0);
+    });
+
+    it('skips the check in production', function (): void {
+        app()->detectEnvironment(fn (): string => 'production');
+
+        $this->artisan('watchtower:doctor')
+            ->doesntExpectOutputToContain('Claude MCP')
+            ->assertExitCode(0);
+    });
+});

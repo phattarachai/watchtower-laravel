@@ -675,7 +675,7 @@ Authorization: Bearer $WATCHTOWER_TOKEN        # your wt_pat_… token
 `{project}` is the project's numeric id (the DSN's last segment) or its slug. The PAT reaches every project in the teams you belong to; a project outside them answers 404. The DSN public key is **not** a read credential: it ships to every browser. The old flat routes (`/api/v1/issues`, …) still accept it during a deprecation window and answer with a `Deprecation` header and a `Link` to the new URL.
 
 Rate limit: 60 req/min per token.
-Pagination: `?page=N`, 25/page.
+Pagination: `?page=N`, 25/page; `per_page` (1–100) on `/issues` and `/events`. Older servers ignore `per_page`, so always loop to `meta.last_page`.
 Errors: standard Laravel `{"message": "...", "errors": {...}}` shape; 401 unauth, 404 not-in-scope, 422 validation, 429 rate-limited.
 
 ### Endpoints
@@ -685,8 +685,8 @@ Prefix every URL with `/api/v1/projects/{project}`.
 | Method | URL | Purpose |
 |---|---|---|
 | GET | `/` | Show the project (id, slug, name, platform). |
-| GET | `/issues` | List issue groups. Filters: `environment`, `level`, `status`, `fingerprint`, `since` (`24h`/`7d` or ISO), `q`. |
-| GET | `/issues/{id}` | Show one issue group. |
+| GET | `/issues` | List issue groups, newest `last_seen_at` first. Filters: `environment`, `level`, `status`, `fingerprint`, `since` (`24h`/`7d` or ISO, against `last_seen_at`), `q`. No culprit or top frame on issues: read an event. |
+| GET | `/issues/{id}` | Show one issue group, plus `latest_event_id` (older servers: take the newest of `/events?group_id={id}&per_page=1`). |
 | PATCH | `/issues/{id}` | Triage. Body: `{"status":"resolved"}` etc. Snooze requires `snooze_duration`. |
 | GET | `/events` | List recent events (slim shape — id, level, env, top_frame). Filters: `environment`, `release`, `level`, `since`, `group_id`. Pagination: `page`, `per_page` (1–100, default 25). |
 | GET | `/events/{event_id}` | Full event payload (stacktrace frames, breadcrumbs, request, contexts, tags, extra, sdk, mechanism) — verification core AND debugging entry point. |
@@ -728,6 +728,20 @@ curl -fsSL -X PATCH -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
 ```
 
 Valid `snooze_duration` values: `1h`, `24h`, `7d`, `30d`, `until_event`.
+
+### Event payload shape
+
+`GET /events/{event_id}` answers `{"data": {...}}` (MCP `get_event`: `{"event": {...}}`, same fields). It is not the raw Sentry event:
+
+| Field | Shape |
+|---|---|
+| `stacktrace` | The **thrown** exception's frames as one flat array, innermost **last**. Frame keys as the SDK sent them: `filename`, `abs_path`, `function`, `lineno`, `in_app`, `context_line` (+ `pre_context`/`post_context` on in-app frames). |
+| `causes` | Previous exceptions, nearest first: `[{type, value, stacktrace: [flat frames]}]`. Empty when there is no chain. |
+| `exception` | `{type, value, top_frame}`. `top_frame` is the last `in_app` frame, so on PHP it is often middleware. |
+| `breadcrumbs` | Flat array (no `values` wrapper). |
+| `request`, `contexts`, `tags`, `extra`, `sdk` | Passed through from the event. PHP request headers are lowercase keys with array values (`.request.headers["user-agent"][0]`). |
+
+`bash <skill-dir>/new-issues.sh` wraps these quirks for the common case: see `watch.md`.
 
 > **Privilege scope.** A PAT can read **and** triage every project its user can reach. Keep it in your shell environment, never in a repo.
 

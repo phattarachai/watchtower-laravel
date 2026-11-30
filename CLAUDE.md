@@ -99,3 +99,6 @@ Then check the issues page on the upstream Watchtower instance.
 The package ships the canonical Claude skill at `resources/boost/skills/watchtower-error-tracking/`. Laravel Boost auto-discovers it on `php artisan boost:install --skills`.
 
 When editing the skill, keep `SKILL.md` and `reference.md` in sync with `src/Console/InstallCommand.php` (especially the MCP registration behavior).
+`connect.md` repeats the installer's MCP entry (name, URL, `${WATCHTOWER_TOKEN}` bearer), and so does the
+`watchtower:doctor` "Claude MCP" advisory. `new-issues.sh` (tested by `tests/js/new-issues.test.mjs`) and
+`reference.md` § "Event payload shape" follow the central server's REST shapes.

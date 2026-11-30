@@ -80,8 +80,100 @@ final class DoctorCommand extends Command
             : (Route::has('watchtower.relay') ? null : 'Route [watchtower.relay] is missing.'));
 
         $this->replayAdvisory();
+        $this->claudeMcpAdvisory();
 
         return $failures;
+    }
+
+    /**
+     * Whether Claude can triage this project: a `watchtower*` entry in the committed
+     * .mcp.json that sends `${WATCHTOWER_TOKEN}`, and a token to expand it on this
+     * machine. A dev-machine concern, so production skips it, and it never fails:
+     * a host that keeps its DSN out of local .env still triages through the skill.
+     */
+    private function claudeMcpAdvisory(): void
+    {
+        if (app()->isProduction()) {
+            return;
+        }
+
+        $dsn = Dsn::parse(config('watchtower.dsn'));
+        $host = $dsn === null ? '<watchtower-host>' : $dsn['scheme'].'://'.$dsn['host_with_port'];
+        $add = sprintf(
+            "claude mcp add --transport http --scope project watchtower %s/mcp/%s --header 'Authorization: Bearer \${WATCHTOWER_TOKEN}'",
+            $host,
+            $dsn === null ? '<project-slug>' : $dsn['project_id'],
+        );
+        $entries = $this->watchtowerMcpEntries();
+
+        if ($entries === []) {
+            $this->advisory('Claude MCP', "No watchtower entry in .mcp.json. Ask Claude to connect this repo to Watchtower (the skill's connect.md), or run: {$add}", warn: true);
+
+            return;
+        }
+
+        $literal = array_keys(array_filter($entries, fn (array $entry): bool => ! str_contains($entry['auth'], '${WATCHTOWER_TOKEN}')));
+
+        if ($literal !== []) {
+            $this->advisory('Claude MCP', implode(', ', $literal).' in .mcp.json does not send Bearer ${WATCHTOWER_TOKEN}. Never commit a token or the public DSN key; re-add it with: '.$add, warn: true);
+
+            return;
+        }
+
+        if ($dsn !== null && ! in_array($host, array_column($entries, 'host'), true)) {
+            $this->advisory('Claude MCP', "The .mcp.json entries point at another host than the DSN ({$host}). Ask Claude to repair them (connect.md).", warn: true);
+
+            return;
+        }
+
+        $summary = implode(', ', array_map(fn (string $name, array $entry): string => "{$name} → {$entry['host']}/mcp/{$entry['project']}", array_keys($entries), $entries));
+
+        if (! $this->hasWatchtowerToken()) {
+            $this->advisory('Claude MCP', "{$summary}. WATCHTOWER_TOKEN is not set and ~/.watchtower/token is missing: mint a token at {$host}/me/access-tokens and export it before starting Claude Code.", warn: true);
+
+            return;
+        }
+
+        $this->advisory('Claude MCP', $summary.'.');
+    }
+
+    /**
+     * @return array<string, array{host: string, project: string, auth: string}>
+     */
+    private function watchtowerMcpEntries(): array
+    {
+        $path = base_path('.mcp.json');
+        $config = is_file($path) ? json_decode((string) file_get_contents($path), true) : null;
+        $entries = [];
+
+        foreach ((array) ($config['mcpServers'] ?? []) as $name => $server) {
+            if (! is_array($server) || ! str_starts_with((string) $name, 'watchtower')) {
+                continue;
+            }
+
+            if (preg_match('#^(https?://[^/]+)/mcp/([^/?\#]+)/?$#', (string) ($server['url'] ?? ''), $match) !== 1) {
+                continue;
+            }
+
+            $entries[(string) $name] = [
+                'host' => $match[1],
+                'project' => $match[2],
+                'auth' => (string) ($server['headers']['Authorization'] ?? ''),
+            ];
+        }
+
+        return $entries;
+    }
+
+    private function hasWatchtowerToken(): bool
+    {
+        if ((string) getenv('WATCHTOWER_TOKEN') !== '') {
+            return true;
+        }
+
+        $home = (string) getenv('HOME');
+
+        return $home !== '' && is_file($home.'/.watchtower/token');
     }
 
     private function replayAdvisory(): void
