@@ -372,6 +372,12 @@ The package ships a Laravel Boost skill that covers install, verification, triag
 into your Claude skills with `php artisan boost:install --skills`, or read it at
 `vendor/phattarachai/watchtower-laravel/resources/boost/skills/watchtower-error-tracking/reference.md`.
 
+On a relay host the skill can also connect a repo to a central Watchtower on its own (`connect.md`: host and project
+from `.env`, `$WATCHTOWER_URL` and your token, then a project-scoped `.mcp.json`), sweep the production inbox
+(`sweep.md`), and watch production after a deploy (`/watchtower-error-tracking watch 2h`, `watch.md`): a self-paced
+loop that reports only new or recurring issues, notifies you of real bugs, and can fix and ship them if you allow it.
+`watchtower:doctor` warns when `.mcp.json` or the token is missing.
+
 ## License
 
 MIT.

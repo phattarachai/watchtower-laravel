@@ -1,7 +1,7 @@
 ---
 name: watchtower-error-tracking
-description: "Wire Watchtower (self-hosted, Sentry-compatible) into a Laravel or browser app, and triage its issues over MCP, down to sweeping the production inbox. Triggers on \"Watchtower\", \"set up error tracking\", \"sweep production issues\", \"verify the exception was reported\", WATCHTOWER_DSN, or SENTRY_LARAVEL_DSN."
-version: 2026.11.17.1
+description: "Wire Watchtower (self-hosted, Sentry-compatible) into a Laravel or browser app and triage its issues: sweep the production inbox, or watch it after a deploy. Triggers on \"Watchtower\", \"set up error tracking\", \"sweep production issues\", \"monitor watchtower\", \"เฝ้า error หลัง deploy\", WATCHTOWER_DSN, or SENTRY_LARAVEL_DSN."
+version: 2026.11.30.1
 ---
 
 # Watchtower error tracking
@@ -125,8 +125,9 @@ team (default: the PAT user's first team). Resolve / verify a slug or team with
 **One-time bootstrap** — mint a token at `/me/access-tokens`, then:
 
 ```bash
-echo '<token>' > ~/.watchtower/token && chmod 600 ~/.watchtower/token
+mkdir -p ~/.watchtower && (umask 077; cat > ~/.watchtower/token)   # paste, then Ctrl-D
 echo 'export WATCHTOWER_TOKEN="$(cat ~/.watchtower/token 2>/dev/null)"' >> ~/.zshrc
+echo 'export WATCHTOWER_URL=https://<watchtower-host>' >> ~/.zshrc   # lets Claude find the host when .env has no DSN
 ```
 
 The same PAT is the read credential for the REST API and the MCP server below, which Claude Code reads from
@@ -190,6 +191,11 @@ curl -fsSL -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
 
 ## MCP server
 
+> **No `watchtower` entry in `.mcp.json`, or an empty local DSN?** Follow [`connect.md`](connect.md):
+> it infers the host and the project slug(s) from `.env`, `$WATCHTOWER_URL`, sibling repos and
+> `GET /api/v1/me/projects`, then registers one entry per project. It never writes a production DSN into
+> local `.env`.
+
 Watchtower exposes an MCP server at `/mcp/{project}` (project id or slug) so Claude can query and triage issues directly. Each registration is scoped to one Watchtower project — same as the project-scoped REST endpoints. The package's default of one Watchtower project per client app means a single registration covers backend exceptions and browser exceptions in the same inbox.
 
 `watchtower:install` registers it automatically when the `claude` CLI is on PATH, using `--scope project` so the config lands in a committed `.mcp.json` at the repo root — teammates who `composer install` get the MCP on pull (after approving it once) without re-running the installer. Manual registration:
@@ -211,7 +217,7 @@ claude mcp add --transport http --scope project watchtower https://shop.test/wat
 ## MCP triage (when `mcp__watchtower__*` tools are connected)
 
 - `mcp__watchtower__list_issues` / `mcp__watchtower__list_events` — browse, filter by environment / level / release / `since`.
-- `mcp__watchtower__get_issue` — drill into one issue group. Use right after `list_issues` and grab `latest_event_id` from the response for the common "fix the latest occurrence" flow.
+- `mcp__watchtower__get_issue` — drill into one issue group. Use right after `list_issues` and grab `latest_event_id` from the response for the common "fix the latest occurrence" flow. Over REST on a server too old to return it, take the newest of `events?group_id=<issue>&per_page=1`.
 - `mcp__watchtower__get_event` — fetch a full event payload (stacktrace, breadcrumbs, request, contexts). The debugging entry point: feed the `event_id` from `get_issue.latest_event_id` (or from a verification capture) and read the stack to locate the bug.
 - `mcp__watchtower__resolve_issue` / `ignore_issue` / `unresolve_issue` / `snooze_issue` — triage actions. Use after the user has confirmed a fix or noise classification, not unilaterally.
 - `mcp__watchtower__get_stats` — volumes, top issues, status mix; useful for "what's noisy right now?" questions.
@@ -227,3 +233,12 @@ overrun the MCP output limit), sort each into probe bot / real bug / navigation 
 
 Two habits it depends on: don't ignore probe-bot issues (resolve them once the block is deployed), and
 don't trust `top_frame` on a PHP event — it is usually the outermost middleware, not the cause.
+
+## Watching after a deploy
+
+For "watch production for the next 2h", "monitor watchtower" or "เฝ้า error หลัง deploy", follow
+[`watch.md`](watch.md). It runs a self-paced `/loop`. The first tick records a baseline, asks once
+whether it may fix and ship, and `new-issues.sh` prints only issues that are new or seen again.
+Real bugs with users go to the user's phone right away. Ticks come every 10–15 min after a deploy and
+slow to 25–30 min when quiet. At the end it gives a summary and a proposed triage list, and it never
+changes a status unasked.

@@ -11,11 +11,18 @@ bucket, act per bucket, and report before changing any status.
 
 ## 1. Pull the inbox
 
+No MCP tools or no `.mcp.json` entry? Set the repo up with [`connect.md`](connect.md) first.
+
 `get_stats(window: "7d")` for the shape, then `list_issues(environment: "production", status: "unresolved")`,
 paging until `meta.last_page`. Keep `user_count`, `event_count` and `last_seen_at` per issue — they drive
 the classification as much as the title does.
 
 ## 2. Read one event per issue
+
+`bash <skill-dir>/new-issues.sh --all` prints a short digest of every open production issue over REST:
+counts, the request, the exception, the two innermost in-app frames and the first cause. It is often
+enough to sort the easy ones (see [`watch.md` § 2](watch.md#2-each-tick) for the format). Use the full
+event for the rest.
 
 `get_issue` → `latest_event_id` → `get_event`. A full event is often 60–80K characters, past the MCP
 output limit, so the client saves it to a file. Read it with `jq` instead of paging through it:
