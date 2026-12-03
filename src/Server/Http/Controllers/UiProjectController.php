@@ -34,6 +34,7 @@ final class UiProjectController extends Controller
         $project->update([
             'name' => (string) $request->validated('name'),
             'is_active' => $request->boolean('is_active'),
+            ...($request->has('replays_enabled') ? ['replays_enabled' => $request->boolean('replays_enabled')] : []),
         ]);
 
         return response()->json(['project' => ProjectPresenter::detail($project->refresh())]);

@@ -59,7 +59,9 @@ class RelayController
             return new JsonResponse(['error' => 'project_not_found'], 404);
         }
 
-        return $accepter->respond($envelope, $accepter->ingest($project, $envelope, $accepter->sdkNameFromEnvelope($envelope['header'])));
+        $eventId = $accepter->ingest($project, $envelope, $accepter->sdkNameFromEnvelope($envelope['header']));
+
+        return $accepter->respond($project, $envelope, $eventId, $request);
     }
 
     protected function relay(Request $request): Response|JsonResponse

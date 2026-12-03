@@ -103,6 +103,25 @@ return [
         // queued, so a dead Horizon can't fill Redis. 0 disables the check.
         'max_queue_depth' => (int) env('WATCHTOWER_MAX_QUEUE_DEPTH', 5_000),
 
+        // Session Replay storage (standalone mode). Each segment the browser
+        // SDK sends is written to this filesystem disk exactly as received
+        // (zlib-compressed rrweb JSON) under `path`, inside the request: no
+        // queue, nothing in Redis beyond the rate-limit counter. A project
+        // records only once its replay switch is on (Settings, or
+        // `watchtower:project replays <project> on`). A segment over
+        // max_segment_bytes, or one that would push its replay past
+        // max_replay_bytes / max_segments, gets 413, which ends that replay
+        // in the SDK. Pruned by `watchtower:prune` after retention_days.
+        'replay' => [
+            'disk' => env('WATCHTOWER_REPLAY_DISK', 'local'),
+            'path' => env('WATCHTOWER_REPLAY_PATH', 'watchtower/replays'),
+            'retention_days' => (int) env('WATCHTOWER_REPLAY_RETENTION_DAYS', 30),
+            'rate_limit_per_min' => (int) env('WATCHTOWER_REPLAY_RATE_LIMIT_PER_MIN', 600),
+            'max_segment_bytes' => (int) env('WATCHTOWER_REPLAY_MAX_SEGMENT_BYTES', 5 * 1_048_576),
+            'max_replay_bytes' => (int) env('WATCHTOWER_REPLAY_MAX_REPLAY_BYTES', 50 * 1_048_576),
+            'max_segments' => (int) env('WATCHTOWER_REPLAY_MAX_SEGMENTS', 1_000),
+        ],
+
         // Drop browser events whose User-Agent is a crawler (Googlebot,
         // GoogleOther, bingbot, …), for clients older than the SDK-side filter.
         // Server-side events and HeadlessChrome browser tests still report.
@@ -147,9 +166,11 @@ return [
         'queue' => env('WATCHTOWER_RELAY_QUEUE'),
     ],
 
-    // Session Replay (relay mode only): the browser SDK records a masked DOM
-    // replay and sends it through the relay to the central Watchtower. Both
-    // rates are 0..1 and 0 turns replay off. Gate routes or users with
+    // Session Replay (relay and standalone): the browser SDK records a masked
+    // DOM replay and sends it through the relay route, to the central
+    // Watchtower (relay) or to this app's own store (standalone, see
+    // `server.replay`). Both rates are 0..1 and 0 turns replay off. Gate
+    // routes or users, or pick on-error vs full-session recording, with
     // Watchtower::recordReplaysWhen().
     'replay' => [
         'session_sample_rate' => (float) env('WATCHTOWER_REPLAY_SESSION_SAMPLE_RATE', 0),

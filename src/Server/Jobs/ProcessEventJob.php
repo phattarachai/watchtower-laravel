@@ -20,6 +20,8 @@ use Phattarachai\WatchtowerLaravel\Server\Models\AlertRule;
 use Phattarachai\WatchtowerLaravel\Server\Models\Event;
 use Phattarachai\WatchtowerLaravel\Server\Models\IssueGroup;
 use Phattarachai\WatchtowerLaravel\Server\Models\IssueUser;
+use Phattarachai\WatchtowerLaravel\Server\Models\Replay;
+use Phattarachai\WatchtowerLaravel\Support\ReplayConfig;
 use Throwable;
 
 /**
@@ -226,8 +228,26 @@ class ProcessEventJob implements ShouldQueue
             'level' => (string) ($event['level'] ?? 'error'),
             'sdk_name' => $this->sdkName ?? $this->sdkNameFromEvent($event),
             'user_id_hash' => $this->hashUser($event),
+            'replay_id' => $this->replayIdFrom($event),
             'payload' => $event,
         ]);
+    }
+
+    /**
+     * Every error the browser SDK sends while a replay runs carries
+     * `tags.replayId` (both modes), and so does a PHP error raised by a request
+     * that carried `X-Watchtower-Replay-Id`. The replay may never have been
+     * stored (sampled out, refused, pruned): the UI then shows none.
+     *
+     * @param  array<string, mixed>  $event
+     */
+    private function replayIdFrom(array $event): ?string
+    {
+        $tags = is_array($event['tags'] ?? null) ? $event['tags'] : [];
+        $pairs = array_is_list($tags) ? array_column(array_filter($tags, is_array(...)), 1, 0) : $tags;
+        $candidate = $pairs[ReplayConfig::TAG] ?? null;
+
+        return is_string($candidate) ? Replay::uuid($candidate) : null;
     }
 
     /**

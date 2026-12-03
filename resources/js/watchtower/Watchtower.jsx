@@ -1,8 +1,10 @@
 import { AlertRules } from './AlertRules'
-import { BellIcon, CogIcon, ListIcon, ShieldIcon } from './icons'
+import { BellIcon, CogIcon, ListIcon, PlayIcon, ShieldIcon } from './icons'
 import { IssueDetail } from './IssueDetail'
 import { IssuesList } from './IssuesList'
 import { cx } from './lib'
+import { ReplayDetail } from './ReplayDetail'
+import { ReplaysList } from './ReplaysList'
 import { SettingsProjects } from './SettingsProjects'
 import './watchtower.css'
 
@@ -14,7 +16,7 @@ import './watchtower.css'
  * module itself knows no routes and is re-themable through the `--wt-*` tokens
  * in watchtower.css.
  *
- * @param {'issues'|'issue'|'alerts'|'settings'} view which screen to render.
+ * @param {'issues'|'issue'|'replays'|'replay'|'alerts'|'settings'} view which screen to render.
  * @param {Record<string, string>} endpoints absolute URLs; id-bearing ones carry
  *   a `__ID__` placeholder resolved by `withId()`.
  * @param {{name?: string, version?: string}} [brand]
@@ -45,6 +47,12 @@ function Screen(props) {
   if (props.view === 'issue') {
     return <IssueDetail {...props} />
   }
+  if (props.view === 'replays') {
+    return <ReplaysList {...props} />
+  }
+  if (props.view === 'replay') {
+    return <ReplayDetail {...props} />
+  }
   if (props.view === 'alerts') {
     return <AlertRules {...props} />
   }
@@ -56,6 +64,7 @@ function Screen(props) {
 
 const NAV = [
   { key: 'issues', label: 'Issues', endpoint: 'issues', Icon: ListIcon, matches: ['issues', 'issue'] },
+  { key: 'replays', label: 'Replays', endpoint: 'replays', Icon: PlayIcon, matches: ['replays', 'replay'] },
   { key: 'alerts', label: 'Alerts', endpoint: 'alerts', Icon: BellIcon, matches: ['alerts'] },
   { key: 'settings', label: 'Settings', endpoint: 'settings', Icon: CogIcon, matches: ['settings'] },
 ]

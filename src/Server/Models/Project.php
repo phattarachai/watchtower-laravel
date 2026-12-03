@@ -15,6 +15,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string|null $mcp_token_hash
  * @property int|null $retention_days
  * @property bool $is_active
+ * @property bool $replays_enabled
  */
 class Project extends WatchtowerModel
 {
@@ -77,6 +78,12 @@ class Project extends WatchtowerModel
         return $this->hasMany(Event::class, 'project_id');
     }
 
+    /** @return HasMany<Replay, $this> */
+    public function replays(): HasMany
+    {
+        return $this->hasMany(Replay::class, 'project_id');
+    }
+
     public function alertRules(): HasMany
     {
         return $this->hasMany(AlertRule::class, 'project_id');
@@ -86,6 +93,7 @@ class Project extends WatchtowerModel
     {
         return [
             'is_active' => 'boolean',
+            'replays_enabled' => 'boolean',
             'retention_days' => 'integer',
         ];
     }

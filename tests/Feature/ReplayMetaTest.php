@@ -5,6 +5,7 @@ declare(strict_types=1);
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Blade;
 use Illuminate\Support\Facades\Route;
+use Phattarachai\WatchtowerLaravel\Replay\ReplayMode;
 use Phattarachai\WatchtowerLaravel\Watchtower;
 
 beforeEach(function (): void {
@@ -43,14 +44,30 @@ it('clamps rates outside 0..1', function (): void {
         ->toContain('{&quot;sessionSampleRate&quot;:0,&quot;onErrorSampleRate&quot;:1}');
 });
 
-it('never enables replay outside relay mode', function (): void {
+it('never enables replay in dual mode', function (): void {
     enableReplay();
+    config()->set('watchtower.mode', 'dual');
 
-    foreach (['standalone', 'dual'] as $mode) {
-        config()->set('watchtower.mode', $mode);
+    expect($this->get('/orders')->getContent())->not->toContain('watchtower-replay');
+});
 
-        expect($this->get('/orders')->getContent())->not->toContain('watchtower-replay', $mode);
-    }
+it('enables replay in standalone mode, which stores it', function (): void {
+    enableReplay();
+    config()->set('watchtower.mode', 'standalone');
+
+    expect($this->get('/orders')->getContent())->toContain('{&quot;sessionSampleRate&quot;:0,&quot;onErrorSampleRate&quot;:1}');
+});
+
+it('records the whole session or only on error as recordReplaysWhen picks', function (): void {
+    enableReplay(session: 0.0, onError: 0.5);
+    Watchtower::recordReplaysWhen(fn (Request $request): ReplayMode => $request->routeIs('checkout.*') ? ReplayMode::Session : ReplayMode::Buffer);
+
+    expect($this->get('/checkout')->getContent())->toContain('{&quot;sessionSampleRate&quot;:1,&quot;onErrorSampleRate&quot;:0.5}')
+        ->and($this->get('/orders')->getContent())->toContain('{&quot;sessionSampleRate&quot;:0,&quot;onErrorSampleRate&quot;:0.5}');
+
+    Watchtower::recordReplaysWhen(fn (): string => 'off');
+
+    expect($this->get('/orders')->getContent())->not->toContain('watchtower-replay');
 });
 
 it('never records the package console routes', function (): void {

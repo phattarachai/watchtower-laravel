@@ -33,6 +33,12 @@ function titleFor(view) {
   if (view === 'issue') {
     return 'Issue · Watchtower'
   }
+  if (view === 'replays') {
+    return 'Replays · Watchtower'
+  }
+  if (view === 'replay') {
+    return 'Replay · Watchtower'
+  }
   if (view === 'alerts') {
     return 'Alerts · Watchtower'
   }

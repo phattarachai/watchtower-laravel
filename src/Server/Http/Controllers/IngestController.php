@@ -24,7 +24,9 @@ class IngestController
 
         $envelope = $this->accepter->parse($this->accepter->body($request));
 
-        return $this->accepter->respond($envelope, $this->accepter->ingest($project, $envelope, $this->sdkName($request, $envelope['header'])));
+        $eventId = $this->accepter->ingest($project, $envelope, $this->sdkName($request, $envelope['header']));
+
+        return $this->accepter->respond($project, $envelope, $eventId, $request);
     }
 
     /**

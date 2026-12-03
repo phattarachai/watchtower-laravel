@@ -23,6 +23,20 @@ final class ReplayEnvelope
     }
 
     /**
+     * Whether the raw body's first item is a replay item, read from the first
+     * 2 KB without parsing the envelope. The ingest middleware runs before the
+     * body is parsed, and the browser SDK sends a segment as its own envelope
+     * (`replay_event` first, uncompressed).
+     */
+    public static function leadsWithReplay(string $body): bool
+    {
+        $lines = explode("\n", substr($body, 0, 2_048), 3);
+        $firstItem = json_decode($lines[1] ?? '', associative: true);
+
+        return is_array($firstItem) && in_array($firstItem['type'] ?? null, self::ITEM_TYPES, true);
+    }
+
+    /**
      * @param  array<int, EnvelopeItem>  $items
      */
     public static function containsReplay(array $items): bool

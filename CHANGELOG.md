@@ -9,6 +9,23 @@ This file records anything released before that automation landed.
 
 ## Upgrade notes
 
+### 1.10.0
+
+- **Session Replay in `standalone` mode.** Run `php artisan migrate`: it adds `watchtower_replays`,
+  `watchtower_replay_segments`, `watchtower_projects.replays_enabled` and `watchtower_events.replay_id`.
+- Point `WATCHTOWER_REPLAY_DISK` at a private disk (default `local`) and, if you like, `WATCHTOWER_REPLAY_PATH`
+  (default `watchtower/replays`). Segments are stored verbatim there; nothing replay-shaped enters the queue or Redis.
+  `watchtower:prune` deletes each object with its row after `WATCHTOWER_REPLAY_RETENTION_DAYS` (30).
+- Turn a project on in Settings → Projects or with `php artisan watchtower:project replays-on <project>`, then set
+  the two sample rates as in relay mode. Allow 5 MB bodies (nginx `client_max_body_size`, PHP `post_max_size`).
+- `Watchtower::recordReplaysWhen()` may now answer a `ReplayMode` (`Buffer`, `Session`, `Off`) or its string value,
+  and receives a `?ReplayContext` second argument when the embedded server decides on a segment. A plain `bool`
+  callback works as before.
+- The issue page plays the linked replay; a new **Replays** page lists them. The player is a vendored
+  `@sentry/rrweb-player` build the package serves itself, so there is nothing to install on the host.
+- Requires `phattarachai/watchtower-core` ^1.4. `relay` is unchanged; `dual` still refuses replay envelopes
+  (now with the error code `replay_not_supported`).
+
 ### 1.9.0
 
 - **Session Replay, relay mode only, off by default.** Set `WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE` (or

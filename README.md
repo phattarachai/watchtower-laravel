@@ -253,9 +253,11 @@ job completes, so an outage never leaves envelope bodies in `failed_jobs`.
 
 ### Session Replay
 
-In `relay` mode the browser SDK can also record a Session Replay, a masked recording of the page that the central
-Watchtower stores and plays next to the issue. It is off by default. Turn on the project's replay switch on the server,
-then set a rate:
+The browser SDK can also record a Session Replay, a masked recording of the page played back next to the issue. In
+`relay` mode the central Watchtower stores it; in `standalone` mode this package stores it on a filesystem disk and plays
+it in its own UI (see [Replays in standalone mode](#replays-in-standalone-mode)). It is off by default. Turn on the
+project's replay switch (on the central server, or in Settings → Projects / `watchtower:project replays-on` in
+standalone), then set a rate:
 
 ```dotenv
 WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE=1.0   # keep the minute before an error
@@ -282,12 +284,58 @@ After upgrading, re-publish the browser helper: `php artisan vendor:publish --ta
   Watchtower::recordReplaysWhen(fn (Request $request): bool => ! $request->routeIs('checkout.*', 'consent.*'));
   ```
 
+  The callback may also answer a `ReplayMode` (or its string value) to pick the kind of recording per request:
+  `ReplayMode::Buffer` (`'buffer'`) keeps only the minute before an error, `ReplayMode::Session` (`'session'`) records
+  the whole visit, `ReplayMode::Off` (`'off'`, `false`, `null`) records nothing. `true` keeps the configured rates.
+
+  ```php
+  use Phattarachai\WatchtowerLaravel\Replay\ReplayContext;
+  use Phattarachai\WatchtowerLaravel\Replay\ReplayMode;
+
+  Watchtower::recordReplaysWhen(function (Request $request, ?ReplayContext $replay): ReplayMode {
+      if ($request->user()?->isBetaTester()) {
+          return ReplayMode::Session;
+      }
+
+      return Feature::active('replay-on-error') ? ReplayMode::Buffer : ReplayMode::Off;
+  });
+  ```
+
 - The relay forwards replay segments synchronously even with `WATCHTOWER_RELAY_ASYNC=true`, so they never sit in your
   queue, and passes their bytes through as received. A segment can be up to 5 MB: set nginx `client_max_body_size` and
   PHP `post_max_size` to at least `5M`.
-- `standalone` and `dual` never start a replay. The embedded server answers replay envelopes with
+- `dual` never starts a replay. Its embedded server answers replay envelopes with
   `429` + `X-Sentry-Rate-Limits: 3600:replay:project`, which stops the SDK recording without touching error events.
-  `watchtower:doctor` warns when a rate is set in those modes.
+  `watchtower:doctor` warns when a rate is set in that mode.
+
+#### Replays in standalone mode
+
+The embedded server stores each segment verbatim (the SDK's zlib bytes) on a Laravel filesystem disk, under
+`{path}/{project_id}/{date}/{replay_id}/{segment}`. Rows go to `watchtower_replays` and `watchtower_replay_segments`;
+no replay bytes ever pass through your queue, Redis or cache. Run `php artisan migrate` after upgrading.
+
+```dotenv
+WATCHTOWER_REPLAY_DISK=s3            # any disk in config/filesystems.php; keep it private
+WATCHTOWER_REPLAY_PATH=replays       # prefix inside the disk
+WATCHTOWER_REPLAY_RETENTION_DAYS=30  # watchtower:prune deletes the objects with their rows
+```
+
+- **The project switch decides first.** With it off, a segment gets `429` + `3600:replay:project` (`replays_disabled`).
+- **Then your callback, per segment.** It receives the request and a `ReplayContext` (project, replay id, segment id,
+  `buffer`/`session` type, the SDK's user and URLs). `Off` → `429` + `3600:replay:project` (`replay_not_recorded`),
+  so turning a flag off stops running replays within one segment. A mode that doesn't allow this type (a `session`
+  replay while you answer `Buffer`) → `403` (`replay_mode_refused`), which ends only that replay.
+- **Replay segments have their own per-minute budget** (`server.replay.rate_limit_per_min`, 600) and never spend the
+  error budget. Over it → `429` + `60:replay:project`.
+- **Caps** per project replay: `max_segment_bytes` (5 MB), `max_replay_bytes` (50 MB) and `max_segments` (1000). The
+  segment that crosses one gets `413` and the replay is marked truncated. A disk that refuses the write → `503`, and
+  no row is kept.
+- **Linking.** An error event that carries the `replayId` tag (browser errors in a replay, and PHP errors on requests
+  that sent `X-Watchtower-Replay-Id`) links to the replay. The issue page plays the linked replay from 5 seconds before
+  the error; **Replays** in the nav lists every replay with filters for project, kind and user.
+- **The player** is a vendored `@sentry/rrweb-player` build served by the package from behind the UI gate, so the host
+  needs no npm package and no CDN. Segments are fetched one by one and inflated in the browser.
+- Allow 5 MB request bodies on the ingest route: nginx `client_max_body_size` and PHP `post_max_size` at least `5M`.
 
 ## Configuration
 
@@ -326,8 +374,11 @@ After upgrading, re-publish the browser helper: `php artisan vendor:publish --ta
 | `WATCHTOWER_VERIFY_SSL`       | `true`                      | Verify the upstream TLS certificate.                             |
 | `WATCHTOWER_CONNECT_TIMEOUT`  | `3`                         | Guzzle connect timeout (seconds).                                |
 | `WATCHTOWER_FORWARD_GZIP`     | `true`                      | gzip uncompressed envelopes (≥ 1 KB) before forwarding upstream. |
-| `WATCHTOWER_REPLAY_SESSION_SAMPLE_RATE` | `0`               | Share of visits recorded as a Session Replay, 0..1 (relay mode only). |
-| `WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE` | `0`              | Share of errors that keep the replay leading up to them, 0..1 (relay mode only). |
+| `WATCHTOWER_REPLAY_SESSION_SAMPLE_RATE` | `0`               | Share of visits recorded as a Session Replay, 0..1 (relay and standalone). |
+| `WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE` | `0`              | Share of errors that keep the replay leading up to them, 0..1 (relay and standalone). |
+| `WATCHTOWER_REPLAY_DISK`      | `local`                     | Filesystem disk standalone mode stores replay segments on.       |
+| `WATCHTOWER_REPLAY_PATH`      | `watchtower/replays`        | Prefix for replay segments inside that disk.                     |
+| `WATCHTOWER_REPLAY_RETENTION_DAYS` | `30`                   | Days a replay is kept after its last segment (standalone).       |
 
 The ignored exceptions, the scrubbed keys and the user fields sent are arrays in `config/watchtower.php`.
 

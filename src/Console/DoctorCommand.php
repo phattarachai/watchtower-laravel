@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Phattarachai\WatchtowerLaravel\Server\Mcp\McpRegistrar;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Server\Replays\ReplayStorage;
 use Phattarachai\WatchtowerLaravel\Server\Sentry\LocalTransport;
 use Phattarachai\WatchtowerLaravel\Server\Ui\UiPage;
 use Phattarachai\WatchtowerLaravel\Support\Dsn;
@@ -35,6 +36,8 @@ final class DoctorCommand extends Command
         'watchtower_projects',
         'watchtower_issue_groups',
         'watchtower_events',
+        'watchtower_replays',
+        'watchtower_replay_segments',
         'watchtower_issue_users',
         'watchtower_alert_rules',
         'watchtower_notifications_sent',
@@ -207,11 +210,31 @@ final class DoctorCommand extends Command
 
     private function embeddedReplayAdvisory(): void
     {
-        if (! ReplayConfig::configured()) {
+        if (config('watchtower.mode') !== 'standalone') {
+            if (ReplayConfig::configured()) {
+                $this->advisory('Session Replay', 'WATCHTOWER_REPLAY_* rates are set, but '.config('watchtower.mode').' mode refuses replay envelopes (relay forwards them, standalone stores them). Unset them.', warn: true);
+            }
+
             return;
         }
 
-        $this->advisory('Session Replay', 'WATCHTOWER_REPLAY_* rates are set, but replay works in relay mode only. In '.config('watchtower.mode').' mode the page never starts a replay and the embedded server refuses replay envelopes. Unset them.', warn: true);
+        $projects = Project::query()->where('replays_enabled', true)->pluck('name');
+
+        if ($projects->isEmpty() && ! ReplayConfig::configured()) {
+            return;
+        }
+
+        $disk = ReplayStorage::diskName();
+        $where = "disk [{$disk}], under ".trim((string) config('watchtower.server.replay.path', 'watchtower/replays'), '/').'/';
+        $switched = $projects->isEmpty()
+            ? 'no project has its replay switch on yet (`php artisan watchtower:project replays-on <project>`)'
+            : 'on for '.$projects->implode(', ');
+
+        match (true) {
+            ! ReplayStorage::configured() => $this->advisory('Session Replay', "Stored on {$where}, but filesystems.disks.{$disk} is not defined. Set WATCHTOWER_REPLAY_DISK to a configured, private disk.", warn: true),
+            self::bytes((string) ini_get('post_max_size')) < self::REPLAY_BODY_BYTES => $this->advisory('Session Replay', "Stored on {$where}; {$switched}. post_max_size is ".ini_get('post_max_size').' — a replay segment can be 5 MB. Raise post_max_size and nginx client_max_body_size to at least 5M.', warn: true),
+            default => $this->advisory('Session Replay', "Stored on {$where}; {$switched}. Keep nginx client_max_body_size at 5M or more."),
+        };
     }
 
     private function embeddedChecks(): int

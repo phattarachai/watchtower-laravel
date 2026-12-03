@@ -102,3 +102,13 @@
   background: var(--wt-text-faint);
   background-clip: content-box;
 }
+
+/* Session Replay stage: the vendored rrweb-player card sits flat inside ours,
+   on white, since the recorded page brings its own colours. */
+.wt-replay-stage .rr-player {
+  float: none;
+  flex-shrink: 0;
+  background: #ffffff;
+  border-radius: 0;
+  box-shadow: none;
+}
