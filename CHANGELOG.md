@@ -9,7 +9,7 @@ This file records anything released before that automation landed.
 
 ## Upgrade notes
 
-### 1.10.0
+### 1.11.0
 
 - **Session Replay in `standalone` mode.** Run `php artisan migrate`: it adds `watchtower_replays`,
   `watchtower_replay_segments`, `watchtower_projects.replays_enabled` and `watchtower_events.replay_id`.
