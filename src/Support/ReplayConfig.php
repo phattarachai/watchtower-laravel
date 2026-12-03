@@ -5,6 +5,7 @@ declare(strict_types=1);
 namespace Phattarachai\WatchtowerLaravel\Support;
 
 use Illuminate\Http\Request;
+use Phattarachai\WatchtowerLaravel\Replay\ReplayMode;
 use Phattarachai\WatchtowerLaravel\Watchtower;
 
 final class ReplayConfig
@@ -28,24 +29,34 @@ final class ReplayConfig
         return self::sessionSampleRate() > 0 || self::onErrorSampleRate() > 0;
     }
 
+    /**
+     * Relay forwards replays to the central Watchtower and standalone stores
+     * them itself. Dual refuses them: one replay can't be split between two
+     * stores segment by segment.
+     */
     public static function enabled(): bool
     {
-        return self::configured() && config('watchtower.mode', 'relay') === 'relay';
+        return self::configured() && in_array(config('watchtower.mode', 'relay'), ['relay', 'standalone'], true);
     }
 
     /**
+     * The rates the browser starts with. `recordReplaysWhen()` answering
+     * 'buffer' records on error only; 'session' records this whole session.
+     *
      * @return array{sessionSampleRate: float, onErrorSampleRate: float}|null
      */
     public static function forRequest(Request $request): ?array
     {
-        if (! self::enabled() || self::isPackageRoute($request) || ! Watchtower::recordsReplay($request)) {
+        if (! self::enabled() || self::isPackageRoute($request)) {
             return null;
         }
 
-        return [
-            'sessionSampleRate' => self::sessionSampleRate(),
-            'onErrorSampleRate' => self::onErrorSampleRate(),
-        ];
+        return match (Watchtower::replayModeOrNull($request)) {
+            null => ['sessionSampleRate' => self::sessionSampleRate(), 'onErrorSampleRate' => self::onErrorSampleRate()],
+            ReplayMode::Session => ['sessionSampleRate' => 1.0, 'onErrorSampleRate' => self::onErrorSampleRate()],
+            ReplayMode::Buffer => ['sessionSampleRate' => 0.0, 'onErrorSampleRate' => self::onErrorSampleRate()],
+            ReplayMode::Off => null,
+        };
     }
 
     public static function replayIdFrom(Request $request): ?string

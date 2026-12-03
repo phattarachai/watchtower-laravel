@@ -198,6 +198,15 @@ function ProjectCard({ project, endpoints, csrfToken, onUpdated, onRotated, onEr
           >
             {project.is_active ? 'Disable' : 'Enable'}
           </button>
+          <button
+            type="button"
+            className={BUTTON}
+            disabled={busy}
+            title="Store Session Replays this project's browser SDK sends. Off answers them 429."
+            onClick={() => save({ replays_enabled: !project.replays_enabled })}
+          >
+            {project.replays_enabled ? 'Replays: on' : 'Replays: off'}
+          </button>
         </div>
       </div>
 

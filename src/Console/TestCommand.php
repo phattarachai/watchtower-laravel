@@ -50,7 +50,7 @@ class TestCommand extends Command
     {
         return match (true) {
             ! ReplayConfig::configured() => 'off',
-            ! ReplayConfig::enabled() => 'rates set but ignored outside relay mode',
+            ! ReplayConfig::enabled() => 'rates set but ignored in dual mode',
             default => 'session '.ReplayConfig::sessionSampleRate().', on-error '.ReplayConfig::onErrorSampleRate(),
         };
     }

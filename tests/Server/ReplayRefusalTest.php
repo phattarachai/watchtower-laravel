@@ -20,15 +20,15 @@ function postEnvelopeToEmbedded(Project $project, string $body): TestResponse
     ], content: $body);
 }
 
-function assertReplayRefused(TestResponse $response): void
+function assertReplayRefused(TestResponse $response, string $error = 'replays_disabled'): void
 {
-    $response->assertStatus(429)->assertJsonFragment(['error' => 'replay_not_supported']);
+    $response->assertStatus(429)->assertJsonFragment(['error' => $error]);
 
     expect($response->headers->get('X-Sentry-Rate-Limits'))->toBe('3600:replay:project')
         ->and($response->headers->has('Retry-After'))->toBeFalse();
 }
 
-it('turns replay segments away for an hour without spending the event budget', function (): void {
+it('turns replay segments away for an hour while the project switch is off, without spending the event budget', function (): void {
     $project = makeWatchtowerProject();
 
     foreach (['session-seg0', 'buffer-seg0'] as $fixture) {
@@ -51,7 +51,7 @@ it('still stores the error items of an envelope that also carries replay items',
         ->and(RateLimiter::attempts(IngestThrottle::projectKey($project->id)))->toBe(1);
 });
 
-it('refuses replay segments tunnelled through the relay route in standalone mode', function (): void {
+it('refuses replay segments tunnelled through the relay route for a project with replays off', function (): void {
     $project = makeWatchtowerProject();
     $history = [];
     $stack = HandlerStack::create(new MockHandler([]));
@@ -66,7 +66,7 @@ it('refuses replay segments tunnelled through the relay route in standalone mode
     expect($history)->toHaveCount(0);
 });
 
-it('keeps replay segments off the central server in dual mode', function (): void {
+it('keeps replay segments off both stores in dual mode, even with the project switch on', function (): void {
     config()->set('watchtower.mode', 'dual');
     $project = makeWatchtowerProject();
     $history = [];
@@ -74,11 +74,13 @@ it('keeps replay segments off the central server in dual mode', function (): voi
     $stack->push(Middleware::history($history));
     app()->instance(Client::class, new Client(['handler' => $stack]));
 
+    $project->update(['replays_enabled' => true]);
+
     $response = $this->call('POST', '/api/watchtower-relay', content: withEnvelopeHeader(replayFixture('buffer-seg0'), [
         'dsn' => $project->buildDsn('https://app.test'),
     ]));
 
-    assertReplayRefused($response);
+    assertReplayRefused($response, 'replay_not_supported');
     expect($history)->toHaveCount(0);
 });
 

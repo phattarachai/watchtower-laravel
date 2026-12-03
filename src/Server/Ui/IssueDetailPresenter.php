@@ -29,6 +29,7 @@ final class IssueDetailPresenter
             'events' => self::recentEvents($group),
             'navigation' => $event === null ? self::emptyNavigation() : self::navigation($group, $event),
             'markdown' => self::markdown($request, $group, $event),
+            'replay' => ReplayDetailPresenter::forIssue($group, $event),
         ];
     }
 

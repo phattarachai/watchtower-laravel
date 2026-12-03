@@ -71,6 +71,7 @@ final class ProjectPresenter
             'slug' => (string) $project->slug,
             'platform' => (string) $project->platform,
             'is_active' => (bool) $project->is_active,
+            'replays_enabled' => (bool) $project->replays_enabled,
         ];
     }
 

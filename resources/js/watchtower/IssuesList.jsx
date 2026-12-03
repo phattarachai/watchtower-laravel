@@ -309,7 +309,7 @@ function Metric({ value, label }) {
   )
 }
 
-function Select({ value, onChange, placeholder, options }) {
+export function Select({ value, onChange, placeholder, options }) {
   return (
     <select
       value={value ?? ''}
@@ -326,7 +326,7 @@ function Select({ value, onChange, placeholder, options }) {
   )
 }
 
-function Pagination({ meta, filters, endpoint }) {
+export function Pagination({ meta, filters, endpoint }) {
   const current = meta?.current_page ?? 1
   const last = meta?.last_page ?? 1
 

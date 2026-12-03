@@ -2,6 +2,8 @@
 
 declare(strict_types=1);
 
+use Illuminate\Support\Facades\Artisan;
+
 afterEach(function (): void {
     @unlink(resource_path('js/vendor/watchtower.js'));
     @rmdir(resource_path('js/vendor'));
@@ -37,15 +39,32 @@ it('warns when the published browser helper predates replay', function (): void 
         ->assertExitCode(0);
 });
 
-it('warns that replay rates do nothing outside relay mode', function (): void {
+it('warns that replay rates do nothing in dual mode', function (): void {
     config()->set('watchtower.replay.on_error_sample_rate', 1.0);
+    config()->set('watchtower.mode', 'dual');
 
-    foreach (['standalone', 'dual'] as $mode) {
-        config()->set('watchtower.mode', $mode);
+    Artisan::call('watchtower:doctor');
 
-        $this->artisan('watchtower:doctor')
-            ->expectsOutputToContain('replay works in relay mode only');
-    }
+    expect(Artisan::output())->toContain('dual mode refuses replay envelopes');
+});
+
+it('reports where a standalone install stores replays and which projects record', function (): void {
+    config()->set('watchtower.server.replay.disk', 'local');
+    config()->set('watchtower.server.replay.path', 'replays');
+    makeWatchtowerProject(['name' => 'Shop FE', 'replays_enabled' => true]);
+
+    Artisan::call('watchtower:doctor');
+
+    expect(Artisan::output())->toContain('Stored on disk [local], under replays/')->toContain('on for Shop FE');
+});
+
+it('warns when the replay disk is not a configured filesystem disk', function (): void {
+    config()->set('watchtower.server.replay.disk', 'missing-disk');
+    makeWatchtowerProject(['replays_enabled' => true]);
+
+    Artisan::call('watchtower:doctor');
+
+    expect(Artisan::output())->toContain('filesystems.disks.missing-disk is not defined');
 });
 
 it('says nothing about replay outside relay mode while it is off', function (): void {

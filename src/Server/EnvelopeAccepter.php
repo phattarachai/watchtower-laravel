@@ -15,6 +15,7 @@ use Phattarachai\WatchtowerLaravel\Server\Ingest\IngestThrottle;
 use Phattarachai\WatchtowerLaravel\Server\Ingest\QueueBackpressure;
 use Phattarachai\WatchtowerLaravel\Server\Jobs\ProcessEventJob;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Server\Replays\ReplayIngest;
 use Phattarachai\WatchtowerLaravel\Support\ReplayEnvelope;
 
 /**
@@ -23,12 +24,11 @@ use Phattarachai\WatchtowerLaravel\Support\ReplayEnvelope;
  */
 class EnvelopeAccepter
 {
-    private const int REPLAY_REFUSAL_SECONDS = 3600;
-
     public function __construct(
         private readonly EnvelopeParser $parser,
         private readonly IngestThrottle $throttle,
         private readonly QueueBackpressure $backpressure,
+        private readonly ReplayIngest $replays,
     ) {}
 
     /**
@@ -66,17 +66,29 @@ class EnvelopeAccepter
     }
 
     /**
+     * Answer the SDK once the envelope's events are queued. Its replay items,
+     * if any, are stored here in standalone mode — inside the request, never
+     * queued — and refused in dual mode, which can't split one replay between
+     * this store and the central server.
+     *
      * @param  array{header: array<string, mixed>, items: array<int, EnvelopeItem>}  $envelope
      */
-    public function respond(array $envelope, string $eventId): JsonResponse
+    public function respond(Project $project, array $envelope, string $eventId, Request $request): JsonResponse
     {
-        if (! ReplayEnvelope::containsReplay($envelope['items'])) {
+        $replayItems = array_values(array_filter(
+            $envelope['items'],
+            fn (EnvelopeItem $item): bool => in_array($item->type(), ReplayEnvelope::ITEM_TYPES, true),
+        ));
+
+        if ($replayItems === []) {
             return new JsonResponse(['id' => $eventId]);
         }
 
-        return new JsonResponse(['error' => 'replay_not_supported'], 429, [
-            'X-Sentry-Rate-Limits' => self::REPLAY_REFUSAL_SECONDS.':replay:project',
-        ]);
+        if (config('watchtower.mode', 'relay') !== 'standalone') {
+            return ReplayIngest::switchedOff('replay_not_supported');
+        }
+
+        return $this->replays->accept($project, $replayItems, $request) ?? new JsonResponse(['id' => $eventId]);
     }
 
     /**

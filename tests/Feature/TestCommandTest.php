@@ -29,7 +29,8 @@ it('prints the replay setting', function (): void {
     $cases = [
         'off' => ['relay', 0.0, 'Replay:     off'],
         'on' => ['relay', 0.5, 'Replay:     session 0, on-error 0.5'],
-        'ignored' => ['standalone', 0.5, 'Replay:     rates set but ignored outside relay mode'],
+        'standalone' => ['standalone', 0.5, 'Replay:     session 0, on-error 0.5'],
+        'ignored' => ['dual', 0.5, 'Replay:     rates set but ignored in dual mode'],
     ];
 
     foreach ($cases as [$mode, $rate, $line]) {

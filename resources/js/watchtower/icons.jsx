@@ -127,3 +127,12 @@ export function EyeOffIcon(props) {
     </svg>
   )
 }
+
+export function PlayIcon(props) {
+  return (
+    <svg {...base} {...props}>
+      <rect x="3" y="4" width="18" height="16" rx="2" />
+      <path d="M10 9l5 3-5 3V9z" />
+    </svg>
+  )
+}

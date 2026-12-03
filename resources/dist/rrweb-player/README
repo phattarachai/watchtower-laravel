@@ -1,0 +1,3 @@
+@sentry/rrweb-player 2.46.0 (MIT, see LICENSE), the build the Sentry browser SDK 11.x records with.
+Copied from the npm package: dist/rrweb-player.umd.min.cjs and dist/style.min.css, source-map comments removed.
+Served by the Watchtower UI so a host needs no npm package for the replay player.

@@ -16,14 +16,14 @@ use Phattarachai\WatchtowerLaravel\Server\Ui\ProjectPresenter;
 class ProjectCommand extends Command
 {
     /** @var list<string> */
-    private const array ACTIONS = ['list', 'create', 'rotate-key', 'mcp-token', 'activate', 'deactivate'];
+    private const array ACTIONS = ['list', 'create', 'rotate-key', 'mcp-token', 'activate', 'deactivate', 'replays-on', 'replays-off'];
 
     protected $signature = 'watchtower:project
-        {action=list : list, create, rotate-key, mcp-token, activate or deactivate}
+        {action=list : list, create, rotate-key, mcp-token, activate, deactivate, replays-on or replays-off}
         {name? : Project name (create) or name/slug/id of an existing project}
         {--platform=laravel : Platform for a newly created project}';
 
-    protected $description = 'List, create, rotate, mint MCP tokens for or (de)activate embedded Watchtower projects.';
+    protected $description = 'List, create, rotate, mint MCP tokens for, (de)activate or switch Session Replay on embedded Watchtower projects.';
 
     public function handle(): int
     {
@@ -41,6 +41,8 @@ class ProjectCommand extends Command
             'mcp-token' => $this->mintMcpToken(),
             'activate' => $this->setActive(true),
             'deactivate' => $this->setActive(false),
+            'replays-on' => $this->setReplays(true),
+            'replays-off' => $this->setReplays(false),
             default => $this->list(),
         };
     }
@@ -58,13 +60,14 @@ class ProjectCommand extends Command
         $appUrl = (string) config('app.url', 'http://localhost');
 
         $this->table(
-            ['ID', 'Name', 'Slug', 'Platform', 'Active', 'Key', 'MCP token', 'DSN'],
+            ['ID', 'Name', 'Slug', 'Platform', 'Active', 'Replays', 'Key', 'MCP token', 'DSN'],
             $projects->map(fn (Project $project): array => [
                 (string) $project->getKey(),
                 $project->name,
                 $project->slug,
                 $project->platform,
                 $project->is_active ? 'yes' : 'no',
+                $project->replays_enabled ? 'on' : 'off',
                 $this->mask($project->public_key),
                 $project->mcp_token_hash === null ? 'none' : 'set',
                 $project->buildDsn($appUrl),
@@ -155,6 +158,25 @@ class ProjectCommand extends Command
         $project->update(['is_active' => $active]);
 
         $this->info("Project [{$project->name}] is now ".($active ? 'active' : 'inactive').'.');
+
+        return self::SUCCESS;
+    }
+
+    private function setReplays(bool $enabled): int
+    {
+        $project = $this->findProject();
+
+        if ($project === null) {
+            return self::FAILURE;
+        }
+
+        $project->update(['replays_enabled' => $enabled]);
+
+        $this->info("Session Replay for [{$project->name}] is now ".($enabled ? 'on' : 'off').'.');
+
+        if ($enabled && config('watchtower.mode', 'relay') !== 'standalone') {
+            $this->warn('Only standalone mode stores replays; in '.config('watchtower.mode', 'relay').' mode the switch has no effect.');
+        }
 
         return self::SUCCESS;
     }

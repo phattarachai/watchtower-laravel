@@ -17,6 +17,7 @@ import {
   withId,
   withQuery,
 } from './lib'
+import { IssueReplay } from './ReplayDetail'
 
 const TABS = [
   { key: 'stacktrace', label: 'Stacktrace' },
@@ -33,7 +34,7 @@ const ACTIONS = [
   { status: 'snoozed', label: 'Snooze 24h', snoozeMinutes: 1440 },
 ]
 
-export function IssueDetail({ issue, event, events, navigation, endpoints, csrfToken, markdown }) {
+export function IssueDetail({ issue, event, events, navigation, endpoints, csrfToken, markdown, replay }) {
   const [current, setCurrent] = useState(issue)
   const [tab, setTab] = useState('stacktrace')
   const [busy, setBusy] = useState(false)
@@ -74,6 +75,8 @@ export function IssueDetail({ issue, event, events, navigation, endpoints, csrfT
       <div className="tw:grid tw:gap-4 tw:lg:grid-cols-[minmax(0,1fr)_260px]">
         <div className="tw:flex tw:min-w-0 tw:flex-col tw:gap-3">
           <EventBar event={event} navigation={navigation} issue={current} endpoints={endpoints} />
+
+          <IssueReplay replay={replay} endpoints={endpoints} />
 
           <div className={cx(CARD, 'tw:overflow-hidden')}>
             <div className="tw:flex tw:gap-1 tw:border-b tw:border-[var(--wt-border)] tw:px-2 tw:py-1.5">

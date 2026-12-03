@@ -6,6 +6,7 @@ use Illuminate\Support\Facades\Route;
 use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\AlertRuleController;
 use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\BulkIssueController;
 use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\IssueStatusController;
+use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\ReplayAssetController;
 use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\UiController;
 use Phattarachai\WatchtowerLaravel\Server\Http\Controllers\UiProjectController;
 
@@ -13,6 +14,12 @@ Route::get('/', [UiController::class, 'issues'])->name('issues');
 Route::get('/alerts', [UiController::class, 'alerts'])->name('alerts');
 Route::get('/settings', [UiController::class, 'settings'])->name('settings');
 Route::get('/issues/{group}', [UiController::class, 'issue'])->name('issue');
+Route::get('/replays', [UiController::class, 'replays'])->name('replays');
+Route::get('/replays/{replay}', [UiController::class, 'replay'])->name('replay');
+Route::get('/replays/{replay}/segments/{segment}', [ReplayAssetController::class, 'segment'])
+    ->whereNumber('segment')
+    ->name('replays.segment');
+Route::get('/replay-player/{file}', [ReplayAssetController::class, 'player'])->name('replays.player');
 
 Route::patch('/issues/status', [BulkIssueController::class, 'status'])->name('issues.bulk-status');
 Route::delete('/issues', [BulkIssueController::class, 'destroy'])->name('issues.bulk-destroy');

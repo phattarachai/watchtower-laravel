@@ -3,11 +3,14 @@
 declare(strict_types=1);
 
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Phattarachai\WatchtowerLaravel\Server\Models\AlertRule;
 use Phattarachai\WatchtowerLaravel\Server\Models\Event;
 use Phattarachai\WatchtowerLaravel\Server\Models\IssueGroup;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Server\Models\Replay;
+use Phattarachai\WatchtowerLaravel\Server\Models\ReplaySegment;
 use Phattarachai\WatchtowerLaravel\Tests\Fixtures\WtUser;
 use Phattarachai\WatchtowerLaravel\Tests\LegacyConfigTestCase;
 use Phattarachai\WatchtowerLaravel\Tests\RelayWithoutInertiaTestCase;
@@ -105,6 +108,40 @@ function wtUser(): WtUser
         ['email' => 'ops@example.test'],
         ['name' => 'Ops User', 'password' => bcrypt('secret')],
     );
+}
+
+/**
+ * A replay row plus `$segments` zlib segment objects on the replay disk.
+ *
+ * @param  array<string, mixed>  $attributes
+ */
+function makeWatchtowerReplay(Project $project, array $attributes = [], int $segments = 1): Replay
+{
+    $replay = Replay::create(array_replace([
+        'id' => (string) Replay::uuid(bin2hex(random_bytes(16))),
+        'project_id' => $project->getKey(),
+        'replay_type' => 'buffer',
+        'started_at' => now()->subMinutes(5),
+        'last_segment_at' => now()->subMinutes(4),
+        'recording_started_at' => now()->subMinutes(5),
+        'recording_ended_at' => now()->subMinutes(4),
+        'segment_count' => $segments,
+        'bytes' => 0,
+        'urls' => ['https://shop.example.com/cart?token=abc'],
+        'error_ids' => [],
+        'environment' => 'production',
+        'user' => ['id' => '42', 'email' => 'buyer@example.test'],
+        'request_url' => 'https://shop.example.com/cart?token=abc',
+        'user_agent' => 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/142.0.0.0 Safari/537.36',
+    ], $attributes));
+
+    for ($segment = 0; $segment < $segments; $segment++) {
+        $body = (string) zlib_encode('[{"type":4,"data":{"href":"https://shop.example.com/cart","width":1280,"height":720},"timestamp":1794903627800}]', ZLIB_ENCODING_DEFLATE);
+        Storage::disk(config('watchtower.server.replay.disk'))->put($replay->segmentPath($segment), $body);
+        ReplaySegment::create(['replay_id' => $replay->id, 'segment_id' => $segment, 'encoding' => 'zlib', 'bytes' => strlen($body)]);
+    }
+
+    return $replay;
 }
 
 function replayFixture(string $name): string

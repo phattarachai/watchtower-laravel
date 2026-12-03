@@ -91,7 +91,7 @@ Both paths go through one forwarder that:
 - **reuses its HTTP client**, so a queue worker (or Octane) keeps the upstream TLS connection alive across envelopes instead of handshaking per envelope. Under PHP-FPM each request still opens its own connection — async forwarding is the way to amortize it;
 - **gzips** envelopes of 1 KB and up that the browser sent uncompressed (`WATCHTOWER_FORWARD_GZIP=false` to turn off). Every Watchtower relay endpoint inflates `Content-Encoding: gzip`.
 
-Replay envelopes (items `replay_event` / `replay_recording`) always take the sync path, even with `WATCHTOWER_RELAY_ASYNC=true`, so a recording segment never sits in the host's Redis, and they are forwarded byte for byte without the gzip step. See [Session Replay](#session-replay-relay-mode-only).
+Replay envelopes (items `replay_event` / `replay_recording`) always take the sync path, even with `WATCHTOWER_RELAY_ASYNC=true`, so a recording segment never sits in the host's Redis, and they are forwarded byte for byte without the gzip step. See [Session Replay](#session-replay).
 
 `ForwardEnvelope` retries an unreachable upstream or a 5xx twice (10 s, then 60 s), drops a 4xx — including a 429, which is the upstream asking for less traffic — and on its last attempt logs a warning and completes, so an upstream outage never parks envelope bodies in `failed_jobs`.
 
@@ -111,8 +111,8 @@ Replay envelopes (items `replay_event` / `replay_recording`) always take the syn
 | `WATCHTOWER_CONNECT_TIMEOUT` | `3` | Guzzle connect timeout (seconds, float). |
 | `WATCHTOWER_VERIFY_SSL` | `true` | Disable for self-signed dev Watchtower instances only. |
 | `WATCHTOWER_FORWARD_GZIP` | `true` | gzip uncompressed envelopes (≥ 1 KB) before forwarding upstream. |
-| `WATCHTOWER_REPLAY_SESSION_SAMPLE_RATE` | `0` | Share of visits recorded as a [Session Replay](#session-replay-relay-mode-only), 0..1. Relay mode only. |
-| `WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE` | `0` | Share of errors that keep the replay leading up to them, 0..1. Relay mode only. |
+| `WATCHTOWER_REPLAY_SESSION_SAMPLE_RATE` | `0` | Share of visits recorded as a [Session Replay](#session-replay), 0..1. Relay and standalone. |
+| `WATCHTOWER_REPLAY_ON_ERROR_SAMPLE_RATE` | `0` | Share of errors that keep the replay leading up to them, 0..1. Relay and standalone. |
 | `WATCHTOWER_USER_CONTEXT` | `true` | Set `false` to disable the auto-pushed [user context middleware](#user-context-middleware) entirely. |
 | `WATCHTOWER_USER_CONTEXT_GUARDS` | `auto` | `auto` walks `array_keys(config('auth.guards'))`; or a comma-separated list (`web,admin,api`) to fix priority and narrow the set. First authenticated guard wins. |
 | `WATCHTOWER_BEFORE_SEND` | `true` | Set `false` to skip the [BeforeSend pipeline](#beforesend-pipeline) (no noise drop, no scrubbing). |
@@ -405,15 +405,16 @@ For the rare cases that warrant splitting backend and frontend into two Watchtow
 
 **Do not set `SENTRY_TRACES_SAMPLE_RATE`.** Watchtower drops trace items.
 
-## Session Replay (relay mode only)
+## Session Replay
 
-The browser SDK's `replayIntegration()` records a masked DOM replay. The central Watchtower stores and plays it, and
-links it to the browser and PHP errors raised during it. The package never stores replays itself: `standalone` and
-`dual` don't record.
+The browser SDK's `replayIntegration()` records a masked DOM replay, linked to the browser and PHP errors raised during
+it. In `relay` mode the central Watchtower stores and plays it. In `standalone` mode the package stores it on a
+filesystem disk and plays it in its own UI (see [Standalone storage](#standalone-storage)). `dual` doesn't record.
 
 ### Turn it on
 
-1. Turn on the project's replay switch on the central Watchtower. While it is off, the server answers replay envelopes
+1. Turn on the project's replay switch: on the central Watchtower (relay), or in Settings → Projects /
+   `php artisan watchtower:project replays-on <project>` (standalone). While it is off, the server answers replay envelopes
    `429` + `X-Sentry-Rate-Limits: 3600:replay:project` and the SDK stops recording; errors keep flowing.
 2. Set a rate in `.env` (both default to `0`, `watchtower:install` writes them switched off):
 
@@ -432,7 +433,7 @@ links it to the browser and PHP errors raised during it. The package never store
 
 - `@watchtowerUser` (and so the Filament `PanelsRenderHook::HEAD_END` hook) renders
   `<meta name="watchtower-replay" content="{&quot;sessionSampleRate&quot;:…,&quot;onErrorSampleRate&quot;:…}">` when
-  the app is in relay mode, a rate is above 0, the route isn't one of the package's own (`watchtower.*`) and the
+  the app is in relay or standalone mode, a rate is above 0, the route isn't one of the package's own (`watchtower.*`) and the
   host's veto allows it. A host that published `user-meta.blade.php` still gets it: the tag comes from a separate
   `replay-meta` view.
 - `initWatchtower()` reads the tag once, passes the rates to `Sentry.init`, and dynamic-imports
@@ -463,7 +464,22 @@ Watchtower::recordReplaysWhen(fn (Request $request): bool => ! $request->routeIs
     && ! $request->user()?->is_staff);
 ```
 
-Register it in a service provider's `boot()`. It runs when the page's `<head>` renders, i.e. on a full page load.
+The callback may also answer a `ReplayMode` (or its string value): `Buffer` (`'buffer'`, on-error only), `Session`
+(`'session'`, the whole visit at session rate 1.0) or `Off` (`'off'`, `false`, `null`). `true` keeps the configured
+rates. In standalone mode it is asked again for every stored segment, with a `?ReplayContext` second argument
+(project, hex replay id, segment id, `buffer`/`session` type, SDK user, URLs), so a flag turned off stops running
+replays:
+
+```php
+use Phattarachai\WatchtowerLaravel\Replay\ReplayContext;
+use Phattarachai\WatchtowerLaravel\Replay\ReplayMode;
+
+Watchtower::recordReplaysWhen(function (Request $request, ?ReplayContext $replay): ReplayMode {
+    return $request->user()?->is_staff ? ReplayMode::Off : ReplayMode::Buffer;
+});
+```
+
+Register it in a service provider's `boot()`. On the page it runs when the `<head>` renders, i.e. on a full page load.
 An Inertia visit or `wire:navigate` keeps recording until the next full load, so gate a whole SPA section by its
 entry route, or keep sensitive screens out of the SPA.
 
@@ -481,9 +497,28 @@ entry route, or keep sensitive screens out of the SPA.
   answers `200` when stored, `429` + `X-Sentry-Rate-Limits: 3600:replay:project` when the project switch is off,
   `60:replay:project` over budget, and `413` over its size cap; the relay passes each through, and any non-2xx makes
   the SDK stop that replay without retrying. A slow upload may need `WATCHTOWER_RELAY_TIMEOUT` above 5 s.
-- In `standalone` / `dual` the meta tag never appears, so the page doesn't record. A replay envelope that still reaches
-  the embedded server (a cached old page) gets `429 3600:replay:project` without spending the event budget, and `dual`
-  doesn't forward it upstream either; error items in the same envelope are still stored. `watchtower:doctor` warns when a rate is set in those modes.
+- In `dual` the meta tag never appears, so the page doesn't record. A replay envelope that still reaches the embedded
+  server (a cached old page) gets `429 3600:replay:project` (`replay_not_supported`) without spending the event budget,
+  and `dual` doesn't forward it upstream either; error items in the same envelope are still stored. `watchtower:doctor`
+  warns when a rate is set in that mode.
+
+### Standalone storage
+
+- Segments are stored verbatim (the SDK's zlib bytes) on `WATCHTOWER_REPLAY_DISK` (default `local`; use a private
+  disk) under `WATCHTOWER_REPLAY_PATH/{project_id}/{Y-m-d}/{replay_id}/{segment}`. Rows: `watchtower_replays`,
+  `watchtower_replay_segments`; `watchtower_events.replay_id` links errors. Nothing replay-shaped enters the queue,
+  Redis or cache. `watchtower:prune` deletes objects with their rows after `WATCHTOWER_REPLAY_RETENTION_DAYS` (30).
+- Responses per segment, in order: project switch off → `429` + `3600:replay:project` (`replays_disabled`); malformed
+  → `400`; callback `Off` → `429` + `3600:replay:project` (`replay_not_recorded`); callback mode doesn't allow the
+  type → `403` (`replay_mode_refused`, ends only that replay); replay budget (`server.replay.rate_limit_per_min`, 600,
+  separate from the error budget) spent → `429` + `60:replay:project`; over `max_segment_bytes` (5 MB),
+  `max_replay_bytes` (50 MB) or `max_segments` (1000) → `413` and the replay is marked truncated; disk write fails →
+  `503`, no row kept; another project owns the id → `400`.
+- UI: the issue page plays the linked replay from 5 s before the error; `/watchtower/replays` lists replays (filters:
+  project, kind, user id/email/username). The player is a vendored `@sentry/rrweb-player` build served from
+  `/watchtower/replay-player/*` behind the UI gate; segments come from `/watchtower/replays/{id}/segments/{n}`.
+- `watchtower:doctor` reports the disk, path and the projects switched on, and warns on an undefined disk or a
+  `post_max_size` under 5 MB.
 
 ## Browser-side init
 
