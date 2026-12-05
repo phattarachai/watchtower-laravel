@@ -51,27 +51,15 @@ whose stack is the minified SDK, so it reads as if Watchtower itself were crashi
 fingerprints every chunk-load failure as `['chunk-load-error']`. Core applies the same two rules at ingest
 (`BotDetector`, `Fingerprinter`), so keep its `BOT_USER_AGENT` in step with core's.
 
-Session Replay (relay and standalone) adds `replay-config.js` (meta-tag parsing, `replayIntegration()` options with the
-Livewire/Inertia attributes masked), `replay-link.js` (the `X-Watchtower-Replay-Id` header on same-origin fetch/XHR and
-the flush on a 5xx) and `replay-integration.js`, the only one importing Sentry, which `watchtower.js` dynamic-imports so
-replay ships as its own chunk. Masking goes through the SDK's `maskAttributes`: `beforeAddRecordingEvent` only sees
-custom events in SDK 11.x.
+Session Replay adds three more helpers (`replay-config.js`, `replay-link.js`, `replay-integration.js`), all six files
+publish under the `watchtower-js` tag, and every one except `watchtower.js` and `replay-integration.js` is deliberately
+import-free so it can be unit-tested without a bundler or npm install; `noise.js` takes the user agent as an argument.
 
-All six files publish under the `watchtower-js` tag. Every file except `watchtower.js` and `replay-integration.js` is
-deliberately import-free so it can be unit-tested without a bundler or npm install; `noise.js` takes the user agent
-as an argument.
+## Domain documentation
 
-## Standalone replay storage
-
-Standalone stores replay segments verbatim on `server.replay.disk` (`src/Server/Replays/`, `StoreReplaySegment` holds the
-row lock and the caps) and decides each segment in `ReplayIngest`: project switch, then `Watchtower::replayModeOrNull()`
-with a `ReplayContext`, then the replay rate bucket (`IngestCategory::Replay`), then the caps. Replay bytes never go
-through the queue or Redis. Parsing (`ReplayEventMeta`, `ReplayRecording`) comes from core.
-
-The UI player (`resources/js/watchtower/replay/`) mounts a vendored `@sentry/rrweb-player` UMD build from
-`resources/dist/rrweb-player/`, served by `ReplayAssetController` behind the UI gate, so hosts install nothing. rrweb
-owns the inner stage `div`; React must never render children into it. Every module there except `ReplayPlayer.jsx` is
-import-free and covered by `tests/js/replay-player.test.mjs`.
+[`.ai/documents/index.md`](.ai/documents/index.md) maps the docs; read the relevant one before working in its domain.
+Session Replay (browser helpers, standalone storage, the UI player) is documented there. rrweb owns the player's stage
+`div`: React must never render children into it.
 
 ## Core first
 
