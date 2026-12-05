@@ -108,7 +108,7 @@ return [
         // (zlib-compressed rrweb JSON) under `path`, inside the request: no
         // queue, nothing in Redis beyond the rate-limit counter. A project
         // records only once its replay switch is on (Settings, or
-        // `watchtower:project replays <project> on`). A segment over
+        // `watchtower:project replays-on <project>`). A segment over
         // max_segment_bytes, or one that would push its replay past
         // max_replay_bytes / max_segments, gets 413, which ends that replay
         // in the SDK. Pruned by `watchtower:prune` after retention_days.
