@@ -3,6 +3,13 @@ import { clock } from './clock.js'
 /** Most severe wins when several entries share a column. */
 export const MARKER_RANK = { error: 4, problem: 3, navigation: 2, click: 1 }
 
+export const MARKER_COLOR = {
+  error: 'var(--wt-level-error)',
+  problem: 'var(--wt-level-warning)',
+  navigation: 'var(--wt-status-resolved)',
+  click: 'var(--wt-level-info)',
+}
+
 const BUCKETS = 200
 
 /**
