@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 use Illuminate\Support\Facades\Redis;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpConfig;
 use Phattarachai\WatchtowerLaravel\Support\EmbeddedUiPatcher;
 use Sentry\Laravel\ServiceProvider as SentryServiceProvider;
 use Sentry\SentrySdk;
@@ -271,6 +272,13 @@ describe('Claude MCP advisory (relay mode)', function (): void {
         $this->savedEnv = ['WATCHTOWER_TOKEN' => getenv('WATCHTOWER_TOKEN'), 'HOME' => getenv('HOME')];
         putenv('WATCHTOWER_TOKEN');
         putenv('HOME='.$this->home);
+        $this->app->singleton(ClaudeMcpConfig::class, fn (): ClaudeMcpConfig => new class extends ClaudeMcpConfig
+        {
+            protected function keychainHasRelayToken(): bool
+            {
+                return false;
+            }
+        });
     });
 
     afterEach(function (): void {
@@ -284,19 +292,28 @@ describe('Claude MCP advisory (relay mode)', function (): void {
     });
 
     $mcp = fn (array $servers) => file_put_contents(base_path('.mcp.json'), json_encode(['mcpServers' => $servers]));
-    $entry = fn (string $url, string $auth = 'Bearer ${WATCHTOWER_TOKEN}') => ['type' => 'http', 'url' => $url, 'headers' => ['Authorization' => $auth]];
+    $entry = fn (string $url) => ClaudeMcpConfig::relayEntry($url);
+    $static = fn (string $url, string $auth = 'Bearer ${WATCHTOWER_TOKEN}') => ['type' => 'http', 'url' => $url, 'headers' => ['Authorization' => $auth]];
 
-    it('points at connect.md when .mcp.json has no watchtower entry', function (): void {
+    it('points at watchtower:install when .mcp.json has no watchtower entry', function (): void {
         $this->artisan('watchtower:doctor')
-            ->expectsOutputToContain("No watchtower entry in .mcp.json. Ask Claude to connect this repo to Watchtower (the skill's connect.md), or run: claude mcp add --transport http --scope project watchtower http://watchtower.test/mcp/42 --header 'Authorization: Bearer \${WATCHTOWER_TOKEN}'")
+            ->expectsOutputToContain('No watchtower entry in .mcp.json. Re-run php artisan watchtower:install to write the headersHelper entry')
             ->assertExitCode(0);
     });
 
-    it('flags an entry that commits a literal token', function () use ($mcp, $entry): void {
-        $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop', 'Bearer abc123')]);
+    it('warns that a static ${WATCHTOWER_TOKEN} header fails under cron and the desktop app', function () use ($mcp, $static): void {
+        $mcp(['watchtower' => $static('http://watchtower.test/mcp/shop')]);
 
         $this->artisan('watchtower:doctor')
-            ->expectsOutputToContain('watchtower in .mcp.json does not send Bearer ${WATCHTOWER_TOKEN}')
+            ->expectsOutputToContain('watchtower in .mcp.json sends a static Bearer ${WATCHTOWER_TOKEN} header, which goes out empty under cron and the Claude desktop app')
+            ->assertExitCode(0);
+    });
+
+    it('flags an entry that commits a literal token', function () use ($mcp, $static): void {
+        $mcp(['watchtower' => $static('http://watchtower.test/mcp/shop', 'Bearer abc123')]);
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('watchtower in .mcp.json has no headersHelper. Never commit a token')
             ->assertExitCode(0);
     });
 
@@ -308,22 +325,39 @@ describe('Claude MCP advisory (relay mode)', function (): void {
             ->assertExitCode(0);
     });
 
-    it('asks for a token when the entries are fine but none is set', function () use ($mcp, $entry): void {
+    it('asks for a token when the entries are fine but none is stored', function () use ($mcp, $entry): void {
         $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop'), 'watchtower-demo' => $entry('http://watchtower.test/mcp/shop-demo')]);
 
         $this->artisan('watchtower:doctor')
-            ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop, watchtower-demo → http://watchtower.test/mcp/shop-demo. WATCHTOWER_TOKEN is not set')
+            ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop, watchtower-demo → http://watchtower.test/mcp/shop-demo. No Watchtower token on this machine')
             ->assertExitCode(0);
     });
 
-    it('is quiet when the entries are fine and ~/.watchtower/token exists', function () use ($mcp, $entry): void {
+    it('passes a headersHelper entry when ~/.watchtower/token exists', function () use ($mcp, $entry): void {
         $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop')]);
         mkdir($this->home.'/.watchtower');
         file_put_contents($this->home.'/.watchtower/token', 'wt_pat_x');
 
         $this->artisan('watchtower:doctor')
             ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop.')
-            ->doesntExpectOutputToContain('WATCHTOWER_TOKEN is not set')
+            ->doesntExpectOutputToContain('No Watchtower token')
+            ->doesntExpectOutputToContain('static Bearer')
+            ->assertExitCode(0);
+    });
+
+    it('accepts a token that only the Keychain holds', function () use ($mcp, $entry): void {
+        $mcp(['watchtower' => $entry('http://watchtower.test/mcp/shop')]);
+        $this->app->singleton(ClaudeMcpConfig::class, fn (): ClaudeMcpConfig => new class extends ClaudeMcpConfig
+        {
+            protected function keychainHasRelayToken(): bool
+            {
+                return true;
+            }
+        });
+
+        $this->artisan('watchtower:doctor')
+            ->expectsOutputToContain('watchtower → http://watchtower.test/mcp/shop.')
+            ->doesntExpectOutputToContain('No Watchtower token')
             ->assertExitCode(0);
     });
 

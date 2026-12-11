@@ -6,7 +6,7 @@ use Illuminate\Testing\PendingCommand;
 use Phattarachai\WatchtowerLaravel\Console\InstallCommand;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
 use Phattarachai\WatchtowerLaravel\Server\Ui\UiPage;
-use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpRegistrar;
+use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpConfig;
 
 beforeEach(function (): void {
     config()->set('app.name', 'Embedded Host');
@@ -39,11 +39,11 @@ PHP);
     file_put_contents(base_path('vite.config.js'), "export default {\n    plugins: [],\n};\n");
     file_put_contents(resource_path('css/app.css'), "@import 'tailwindcss';\n");
 
-    $this->app->singleton(ClaudeMcpRegistrar::class, fn (): ClaudeMcpRegistrar => new class extends ClaudeMcpRegistrar
+    $this->app->singleton(ClaudeMcpConfig::class, fn (): ClaudeMcpConfig => new class extends ClaudeMcpConfig
     {
-        public function find(): ?string
+        protected function keychainHasRelayToken(): bool
         {
-            return null;
+            return false;
         }
     });
 });
@@ -57,6 +57,7 @@ afterEach(function (): void {
         ? @unlink($this->bootstrapPath)
         : file_put_contents($this->bootstrapPath, $this->originalBootstrap);
 
+    @unlink(base_path('.mcp.json'));
     @unlink(base_path('vite.config.js'));
     @unlink(resource_path('css/app.css'));
     @unlink(resource_path('css/watchtower.css'));
@@ -122,6 +123,9 @@ it('writes env keys, creates the first project and patches the host build files'
     expect(is_file(resource_path('js/pages/Watchtower.jsx')))->toBeTrue();
 
     expect($project->mcp_token_hash)->not->toBeNull();
+
+    expect(json_decode((string) file_get_contents(base_path('.mcp.json')), true)['mcpServers']['watchtower'])
+        ->toBe(ClaudeMcpConfig::embeddedEntry('https://host.test/watchtower/mcp'));
 });
 
 it('publishes the page stub as .tsx for a TypeScript host', function (): void {

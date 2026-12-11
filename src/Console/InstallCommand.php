@@ -9,7 +9,7 @@ use Illuminate\Support\Str;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
 use Phattarachai\WatchtowerLaravel\Server\Ui\UiPage;
 use Phattarachai\WatchtowerLaravel\Support\BootstrapPatcher;
-use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpRegistrar;
+use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpConfig;
 use Phattarachai\WatchtowerLaravel\Support\Dsn;
 use Phattarachai\WatchtowerLaravel\Support\EmbeddedUiPatcher;
 use Phattarachai\WatchtowerLaravel\Support\EnvWriter;
@@ -47,7 +47,7 @@ class InstallCommand extends Command
         {--mode= : relay (default), standalone or dual}
         {--standalone : Shorthand for --mode=standalone}
         {--dry-run : Print intended changes without writing files}
-        {--no-mcp : Skip registering the Watchtower MCP server with Claude Code}
+        {--no-mcp : Skip writing the Watchtower MCP server into .mcp.json}
         {--patch-js : Auto-inject the Sentry init snippet into detected Vite entries}
         {--patch-views : Auto-inject the watchtower-user-* meta tags into detected layouts}';
 
@@ -419,7 +419,7 @@ class InstallCommand extends Command
         $url = rtrim((string) config('app.url', 'http://localhost'), '/').'/'.$prefix.'/mcp';
 
         $this->mintEmbeddedMcpToken($project, $dryRun);
-        $this->registerMcp($url, 'WATCHTOWER_MCP_TOKEN', $dryRun);
+        $this->registerMcp(ClaudeMcpConfig::embeddedEntry($url), $dryRun);
     }
 
     /**
@@ -460,61 +460,50 @@ class InstallCommand extends Command
             return;
         }
 
-        $this->registerMcp(
-            sprintf('%s://%s/mcp/%d', $parsed['scheme'], $parsed['host_with_port'], $parsed['project_id']),
-            'WATCHTOWER_TOKEN',
-            $dryRun,
-        );
+        $host = sprintf('%s://%s', $parsed['scheme'], $parsed['host_with_port']);
 
-        if ((string) getenv('WATCHTOWER_TOKEN') === '') {
-            $this->warn('WATCHTOWER_TOKEN is not set in this shell.');
+        $this->registerMcp(ClaudeMcpConfig::relayEntry(sprintf('%s/mcp/%d', $host, $parsed['project_id'])), $dryRun);
+
+        if (! app(ClaudeMcpConfig::class)->hasRelayToken()) {
+            $this->warn('No Watchtower token on this machine (Keychain, $WATCHTOWER_TOKEN or ~/.watchtower/token).');
             $this->line('The MCP server authenticates with your Watchtower personal access token, not the DSN key. Mint one at');
-            $this->line(sprintf('  %s://%s/me/access-tokens', $parsed['scheme'], $parsed['host_with_port']));
-            $this->line('and export it as WATCHTOWER_TOKEN in the shell Claude Code starts from (e.g. ~/.zshrc). Never commit it.');
+            $this->line('  '.$host.'/me/access-tokens');
+            $this->line('and store it where the headersHelper in .mcp.json reads it, so cron jobs and the Claude desktop app find it too:');
+            $this->line('  macOS:  security add-generic-password -U -s '.ClaudeMcpConfig::KEYCHAIN_SERVICE.' -a WATCHTOWER_TOKEN -w   (prompts for the token)');
+            $this->line('  other:  mkdir -p ~/.watchtower && (umask 077 && cat > ~/.watchtower/token)   (paste, then Ctrl-D)');
+            $this->line('Never commit it.');
         }
     }
 
     /**
-     * The bearer is written as the literal `${ENV_VAR}`: Claude Code expands it
-     * from its own environment, so the committed .mcp.json holds no secret.
+     * Merges the `watchtower` server into the committed .mcp.json directly:
+     * the relay entry carries a headersHelper, which `claude mcp add` cannot set.
+     *
+     * @param  array<string, mixed>  $entry
      */
-    private function registerMcp(string $url, string $tokenEnvVar, bool $dryRun): void
+    private function registerMcp(array $entry, bool $dryRun): void
     {
-        $bearer = '${'.$tokenEnvVar.'}';
-        $manualCommand = sprintf("claude mcp add --transport http --scope project watchtower %s --header 'Authorization: Bearer %s'", $url, $bearer);
-        $registrar = app(ClaudeMcpRegistrar::class);
-        $binary = $registrar->find();
-
-        if ($binary === null) {
-            $this->warn('Claude Code CLI (claude) not detected on PATH.');
-            $this->line('To register the Watchtower MCP server with Claude, run:');
-            $this->line('  '.$manualCommand);
-
-            return;
-        }
-
         if ($dryRun) {
-            $this->line('Would run: '.$manualCommand);
+            $this->line("Would write the watchtower MCP server ({$entry['url']}) into .mcp.json.");
 
             return;
         }
 
-        $result = $registrar->register($binary, 'watchtower', $url, $bearer, base_path());
+        $result = app(ClaudeMcpConfig::class)->write(base_path('.mcp.json'), $entry);
 
-        if ($result['success']) {
-            $this->info('Registered Watchtower MCP server with Claude Code (key: watchtower).');
-            $this->line('Wrote project-scoped .mcp.json — commit it so teammates get the MCP on pull. It holds ${'.$tokenEnvVar.'}, not the token.');
+        if ($result === 'invalid') {
+            $this->warn('.mcp.json is not valid JSON, so the Watchtower MCP server was not added. Merge this into it by hand:');
+            $this->output->writeln(ClaudeMcpConfig::snippet($entry), OutputInterface::OUTPUT_RAW);
 
             return;
         }
 
-        $this->warn('Failed to register Watchtower MCP with Claude Code:');
-
-        if ($result['output'] !== '') {
-            $this->line($result['output']);
-        }
-
-        $this->line('Run manually: '.$manualCommand);
+        $this->info(match ($result) {
+            'created' => 'Wrote .mcp.json with the Watchtower MCP server (key: watchtower).',
+            'updated' => 'Updated the Watchtower MCP server in .mcp.json (key: watchtower).',
+            default => 'The Watchtower MCP server in .mcp.json is already up to date (key: watchtower).',
+        });
+        $this->line('Commit .mcp.json so teammates get the MCP on pull. It holds no token.');
     }
 
     private function resolveDsn(): ?string

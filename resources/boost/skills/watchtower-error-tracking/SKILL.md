@@ -122,17 +122,22 @@ The endpoint is **idempotent**: re-running with the same slug returns the existi
 team (default: the PAT user's first team). Resolve / verify a slug or team with
 `GET /api/v1/me` and `GET /api/v1/me/projects`.
 
-**One-time bootstrap** — mint a token at `/me/access-tokens`, then:
+**One-time bootstrap** — mint a token at `/me/access-tokens`, then store it where every process can read it,
+not only an interactive shell:
 
 ```bash
+# macOS: the Keychain (prompts for the token)
+security add-generic-password -U -s claude-secret -a WATCHTOWER_TOKEN -w
+# Linux, servers, and the fallback everywhere
 mkdir -p ~/.watchtower && (umask 077; cat > ~/.watchtower/token)   # paste, then Ctrl-D
-echo 'export WATCHTOWER_TOKEN="$(cat ~/.watchtower/token 2>/dev/null)"' >> ~/.zshrc
 echo 'export WATCHTOWER_URL=https://<watchtower-host>' >> ~/.zshrc   # lets Claude find the host when .env has no DSN
 ```
 
-The same PAT is the read credential for the REST API and the MCP server below, which Claude Code reads from
-`WATCHTOWER_TOKEN` in its own environment. Every machine that runs Claude Code (a laptop, a server running agent
-sessions) needs its own PAT exported, and Claude Code must be restarted after the export.
+The same PAT is the read credential for the REST API and the MCP server below. The MCP entry's `headersHelper`
+reads the Keychain, then `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`. Don't count on an exported
+`WATCHTOWER_TOKEN` alone: cron jobs, scheduled `claude -p` runs and the Claude desktop app never source `~/.zshrc`,
+so the header goes out empty and the MCP answers 401. Every machine that runs Claude Code (a laptop, a server
+running agent sessions) needs its own PAT stored.
 
 **No PAT?** Fall back to the manual onboarding flow below — create the project in the
 Watchtower UI, copy its DSN, and run `watchtower:install` (it prompts for the DSN).
@@ -198,20 +203,31 @@ curl -fsSL -H "Authorization: Bearer $WATCHTOWER_TOKEN" \
 
 Watchtower exposes an MCP server at `/mcp/{project}` (project id or slug) so Claude can query and triage issues directly. Each registration is scoped to one Watchtower project — same as the project-scoped REST endpoints. The package's default of one Watchtower project per client app means a single registration covers backend exceptions and browser exceptions in the same inbox.
 
-`watchtower:install` registers it automatically when the `claude` CLI is on PATH, using `--scope project` so the config lands in a committed `.mcp.json` at the repo root — teammates who `composer install` get the MCP on pull (after approving it once) without re-running the installer. Manual registration:
+`watchtower:install` writes it into a committed `.mcp.json` at the repo root, keeping any servers already there
+(`--no-mcp` skips it), so teammates who `composer install` get the MCP on pull (after approving it once) without
+re-running the installer. The entry, which `connect.md` § 4 also gives for hand edits:
 
-```bash
-claude mcp add --transport http --scope project watchtower https://<watchtower-host>/mcp/<project-id-or-slug> \
-  --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'
+```json
+"watchtower": {
+    "type": "http",
+    "url": "https://<watchtower-host>/mcp/<project-id-or-slug>",
+    "headersHelper": "sh -c 't=$(security find-generic-password -s claude-secret -a WATCHTOWER_TOKEN -w 2>/dev/null); [ -n \"$t\" ] || t=$WATCHTOWER_TOKEN; [ -n \"$t\" ] || t=$(cat \"$HOME/.watchtower/token\" 2>/dev/null); printf \"{\\\"Authorization\\\":\\\"Bearer %s\\\"}\" \"$t\"'"
+}
 ```
 
-The single quotes keep `${WATCHTOWER_TOKEN}` literal, so `.mcp.json` holds the variable name and Claude Code expands it from its environment at startup. **Never commit a token into `.mcp.json`**, and never use the DSN public key there: it is public, and the server accepts it for reads only during a deprecation window. If you actually split backend and browser into two Watchtower projects (rare — see `reference.md` § "When to split into two projects"), register one MCP server per project with distinct names (e.g. `watchtower-backend`, `watchtower-frontend`).
+Claude Code runs the helper when it connects, so `.mcp.json` holds no secret. `claude mcp add` can't set
+`headersHelper`; edit the file instead. An older entry with a static `"Authorization": "Bearer ${WATCHTOWER_TOKEN}"`
+header works only in a shell that exported the variable: re-run `watchtower:install` to replace it, and
+`watchtower:doctor` flags it. **Never commit a token into `.mcp.json`**, and never use the DSN public key there: it is public, and the server accepts it for reads only during a deprecation window. If you actually split backend and browser into two Watchtower projects (rare — see `reference.md` § "When to split into two projects"), add one MCP server per project with distinct names (e.g. `watchtower-backend`, `watchtower-frontend`).
 
-**Standalone / dual installs** serve the same tools from the app itself at `{APP_URL}/{prefix}/mcp` (default prefix `watchtower`), authenticated with the project's **MCP token**: `watchtower:install` mints one for the first project and prints it once; mint or replace one with `php artisan watchtower:project mcp-token <project>`. Export it as `WATCHTOWER_MCP_TOKEN`. Until `WATCHTOWER_MCP_LEGACY_KEYS=false` the server still accepts the public DSN key with a logged deprecation; set it false once `.mcp.json` sends the token. It needs `composer require laravel/mcp` — the package suggests rather than requires it, and `watchtower:doctor` says so when it's missing. Nine tools, all scoped to the one project whose token authenticated the request.
+**Standalone / dual installs** serve the same tools from the app itself at `{APP_URL}/{prefix}/mcp` (default prefix `watchtower`), authenticated with the project's **MCP token**: `watchtower:install` mints one for the first project and prints it once; mint or replace one with `php artisan watchtower:project mcp-token <project>`. Export it as `WATCHTOWER_MCP_TOKEN`: the entry the installer writes sends a static `Bearer ${WATCHTOWER_MCP_TOKEN}` header, because the token is per project and can't share the relay helper's one Keychain item. Until `WATCHTOWER_MCP_LEGACY_KEYS=false` the server still accepts the public DSN key with a logged deprecation; set it false once `.mcp.json` sends the token. It needs `composer require laravel/mcp` — the package suggests rather than requires it, and `watchtower:doctor` says so when it's missing. Nine tools, all scoped to the one project whose token authenticated the request.
 
-```bash
-claude mcp add --transport http --scope project watchtower https://shop.test/watchtower/mcp \
-  --header 'Authorization: Bearer ${WATCHTOWER_MCP_TOKEN}'
+```json
+"watchtower": {
+    "type": "http",
+    "url": "https://shop.test/watchtower/mcp",
+    "headers": { "Authorization": "Bearer ${WATCHTOWER_MCP_TOKEN}" }
+}
 ```
 
 ## MCP triage (when `mcp__watchtower__*` tools are connected)

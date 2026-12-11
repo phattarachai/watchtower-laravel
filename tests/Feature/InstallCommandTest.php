@@ -3,7 +3,7 @@
 declare(strict_types=1);
 
 use Phattarachai\WatchtowerLaravel\Console\InstallCommand;
-use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpRegistrar;
+use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpConfig;
 
 beforeEach(function (): void {
     $this->bootstrapPath = base_path('bootstrap/app.php');
@@ -38,14 +38,12 @@ PHP);
 
     file_put_contents($this->envPath, "APP_NAME=Testing\n");
 
-    // Default: claude not on PATH — guarantees tests never shell out to a real `claude`
-    // and never mutate a developer's actual MCP config. Individual tests override this
-    // binding to exercise the found-and-registered path.
-    $this->app->singleton(ClaudeMcpRegistrar::class, fn (): ClaudeMcpRegistrar => new class extends ClaudeMcpRegistrar
+    // Never consult the developer's real Keychain.
+    $this->app->singleton(ClaudeMcpConfig::class, fn (): ClaudeMcpConfig => new class extends ClaudeMcpConfig
     {
-        public function find(): ?string
+        protected function keychainHasRelayToken(): bool
         {
-            return null;
+            return false;
         }
     });
 });
@@ -63,6 +61,7 @@ afterEach(function (): void {
         @unlink($this->envPath);
     }
 
+    @unlink(base_path('.mcp.json'));
     @unlink(base_path('vite.config.js'));
     @unlink(resource_path('js/vendor/watchtower.js'));
     @unlink(resource_path('js/vendor/livewire.js'));
@@ -128,12 +127,64 @@ it('fails on invalid DSN', function (): void {
         ->assertExitCode(1);
 });
 
-it('prints the manual claude mcp add command when claude is not on PATH', function (): void {
+it('writes the headersHelper MCP entry into a fresh .mcp.json', function (): void {
     $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
         ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
-        ->expectsOutputToContain('Claude Code CLI (claude) not detected on PATH.')
-        ->expectsOutputToContain("claude mcp add --transport http --scope project watchtower http://watchtower.test/mcp/42 --header 'Authorization: Bearer \${WATCHTOWER_TOKEN}'")
+        ->expectsOutputToContain('Wrote .mcp.json with the Watchtower MCP server (key: watchtower).')
         ->assertExitCode(0);
+
+    $json = (string) file_get_contents(base_path('.mcp.json'));
+
+    expect(json_decode($json, true))->toBe(['mcpServers' => ['watchtower' => [
+        'type' => 'http',
+        'url' => 'http://watchtower.test/mcp/42',
+        'headersHelper' => ClaudeMcpConfig::HEADERS_HELPER,
+    ]]])
+        ->and($json)->toContain("\n        \"watchtower\": {\n            \"type\": \"http\",")
+        ->and($json)->not->toContain('"headers"');
+});
+
+it('replaces an old static-header entry and keeps the other servers', function (): void {
+    file_put_contents(base_path('.mcp.json'), json_encode(['mcpServers' => [
+        'laravel-boost' => ['command' => 'php', 'args' => ['artisan', 'boost:mcp'], 'env' => new stdClass],
+        'watchtower' => ['type' => 'http', 'url' => 'http://watchtower.test/mcp/42', 'headers' => ['Authorization' => 'Bearer ${WATCHTOWER_TOKEN}']],
+    ]], JSON_PRETTY_PRINT | JSON_UNESCAPED_SLASHES));
+
+    $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
+        ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
+        ->expectsOutputToContain('Updated the Watchtower MCP server in .mcp.json')
+        ->assertExitCode(0);
+
+    $json = (string) file_get_contents(base_path('.mcp.json'));
+    $servers = json_decode($json, true)['mcpServers'];
+
+    expect(array_keys($servers))->toBe(['laravel-boost', 'watchtower'])
+        ->and($servers['laravel-boost']['args'])->toBe(['artisan', 'boost:mcp'])
+        ->and($json)->toContain('"env": {}')
+        ->and($servers['watchtower'])->toBe(ClaudeMcpConfig::relayEntry('http://watchtower.test/mcp/42'));
+});
+
+it('leaves an up-to-date entry alone on a second run', function (): void {
+    $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
+        ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
+        ->assertExitCode(0);
+
+    $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
+        ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
+        ->expectsOutputToContain('already up to date')
+        ->assertExitCode(0);
+});
+
+it('does not overwrite a .mcp.json it cannot parse', function (): void {
+    file_put_contents(base_path('.mcp.json'), '{ not json');
+
+    $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
+        ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
+        ->expectsOutputToContain('.mcp.json is not valid JSON')
+        ->expectsOutputToContain('"headersHelper"')
+        ->assertExitCode(0);
+
+    expect(file_get_contents(base_path('.mcp.json')))->toBe('{ not json');
 });
 
 it('skips the MCP step entirely when --no-mcp is passed', function (): void {
@@ -142,85 +193,41 @@ it('skips the MCP step entirely when --no-mcp is passed', function (): void {
         '--no-mcp' => true,
     ])
         ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
-        ->doesntExpectOutputToContain('claude mcp add')
         ->doesntExpectOutputToContain('MCP')
         ->assertExitCode(0);
+
+    expect(base_path('.mcp.json'))->not->toBeFile();
 });
 
-it('registers the MCP with Claude when the binary is available', function (): void {
-    $this->app->singleton(ClaudeMcpRegistrar::class, fn (): ClaudeMcpRegistrar => new class extends ClaudeMcpRegistrar
-    {
-        public ?array $lastCall = null;
-
-        public function find(): ?string
-        {
-            return '/usr/local/bin/claude';
-        }
-
-        public function register(string $binary, string $name, string $url, string $bearer, string $workingDir): array
-        {
-            $this->lastCall = compact('binary', 'name', 'url', 'bearer', 'workingDir');
-
-            return ['success' => true, 'output' => ''];
-        }
-    });
-
-    $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
-        ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
-        ->expectsOutputToContain('Registered Watchtower MCP server with Claude Code')
-        ->assertExitCode(0);
-
-    $registrar = app(ClaudeMcpRegistrar::class);
-    expect($registrar->lastCall)->toMatchArray([
-        'binary' => '/usr/local/bin/claude',
-        'name' => 'watchtower',
-        'url' => 'http://watchtower.test/mcp/42',
-        'bearer' => '${WATCHTOWER_TOKEN}',
-    ]);
-});
-
-it('tells the user to export WATCHTOWER_TOKEN when it is not set', function (): void {
-    $previous = getenv('WATCHTOWER_TOKEN');
+it('tells the user where to store the token when this machine has none', function (): void {
+    $saved = ['WATCHTOWER_TOKEN' => getenv('WATCHTOWER_TOKEN'), 'HOME' => getenv('HOME')];
     putenv('WATCHTOWER_TOKEN');
+    putenv('HOME='.sys_get_temp_dir().'/wt-install-home-'.uniqid());
 
     try {
         $this->artisan('watchtower:install', ['--dsn' => 'http://abc@watchtower.test/42'])
             ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
-            ->expectsOutputToContain('WATCHTOWER_TOKEN is not set in this shell.')
+            ->expectsOutputToContain('No Watchtower token on this machine')
             ->expectsOutputToContain('http://watchtower.test/me/access-tokens')
+            ->expectsOutputToContain('security add-generic-password -U -s claude-secret -a WATCHTOWER_TOKEN -w')
             ->assertExitCode(0);
     } finally {
-        $previous === false ? putenv('WATCHTOWER_TOKEN') : putenv('WATCHTOWER_TOKEN='.$previous);
+        foreach ($saved as $key => $value) {
+            putenv($value === false ? $key : "{$key}={$value}");
+        }
     }
 });
 
-it('prints intended MCP command in dry-run mode when claude is available', function (): void {
-    $this->app->singleton(ClaudeMcpRegistrar::class, fn (): ClaudeMcpRegistrar => new class extends ClaudeMcpRegistrar
-    {
-        public bool $registerCalled = false;
-
-        public function find(): ?string
-        {
-            return '/usr/local/bin/claude';
-        }
-
-        public function register(string $binary, string $name, string $url, string $bearer, string $workingDir): array
-        {
-            $this->registerCalled = true;
-
-            return ['success' => true, 'output' => ''];
-        }
-    });
-
+it('only describes the MCP entry in dry-run mode', function (): void {
     $this->artisan('watchtower:install', [
         '--dsn' => 'http://abc@watchtower.test/42',
         '--dry-run' => true,
     ])
         ->expectsConfirmation(InstallCommand::PII_CONFIRM_QUESTION, 'yes')
-        ->expectsOutputToContain('Would run: claude mcp add --transport http --scope project watchtower http://watchtower.test/mcp')
+        ->expectsOutputToContain('Would write the watchtower MCP server (http://watchtower.test/mcp/42) into .mcp.json.')
         ->assertExitCode(0);
 
-    expect(app(ClaudeMcpRegistrar::class)->registerCalled)->toBeFalse();
+    expect(base_path('.mcp.json'))->not->toBeFile();
 });
 
 it('writes SENTRY_SEND_DEFAULT_PII=true when user confirms', function (): void {
