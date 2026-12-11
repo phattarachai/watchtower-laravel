@@ -9,6 +9,19 @@ This file records anything released before that automation landed.
 
 ## Upgrade notes
 
+### 1.12.0
+
+- **The relay MCP entry now resolves its token through a `headersHelper`.** `watchtower:install` writes `.mcp.json`
+  itself (`claude mcp add` can't set `headersHelper`), so it no longer needs the `claude` CLI on PATH. It keeps every
+  other server and replaces an existing `watchtower` entry. The helper reads the macOS Keychain (service
+  `claude-secret`, account `WATCHTOWER_TOKEN`), then `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`. The old static
+  `Authorization: Bearer ${WATCHTOWER_TOKEN}` header went out empty under cron, scheduled `claude -p` runs and the
+  Claude desktop app, which never source `~/.zshrc`, so the MCP answered 401 there.
+- To upgrade an existing repo, re-run `php artisan watchtower:install` (or paste the entry from the skill's
+  `connect.md`), and store your PAT in the Keychain or `~/.watchtower/token` rather than only exporting it.
+- `watchtower:doctor` passes the helper entry, warns on the static header, and also finds a token in the Keychain.
+- Standalone and dual installs keep a static `Bearer ${WATCHTOWER_MCP_TOKEN}` header: that token is per project.
+
 ### 1.11.0
 
 - **Session Replay in `standalone` mode.** Run `php artisan migrate`: it adds `watchtower_replays`,

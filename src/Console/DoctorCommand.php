@@ -14,6 +14,7 @@ use Phattarachai\WatchtowerLaravel\Server\Models\Project;
 use Phattarachai\WatchtowerLaravel\Server\Replays\ReplayStorage;
 use Phattarachai\WatchtowerLaravel\Server\Sentry\LocalTransport;
 use Phattarachai\WatchtowerLaravel\Server\Ui\UiPage;
+use Phattarachai\WatchtowerLaravel\Support\ClaudeMcpConfig;
 use Phattarachai\WatchtowerLaravel\Support\Dsn;
 use Phattarachai\WatchtowerLaravel\Support\EmbeddedUiPatcher;
 use Phattarachai\WatchtowerLaravel\Support\ReplayConfig;
@@ -90,9 +91,11 @@ final class DoctorCommand extends Command
 
     /**
      * Whether Claude can triage this project: a `watchtower*` entry in the committed
-     * .mcp.json that sends `${WATCHTOWER_TOKEN}`, and a token to expand it on this
-     * machine. A dev-machine concern, so production skips it, and it never fails:
-     * a host that keeps its DSN out of local .env still triages through the skill.
+     * .mcp.json whose headersHelper finds the token, and a token for it on this
+     * machine. A static `Bearer ${WATCHTOWER_TOKEN}` header comes through empty
+     * under cron and the Claude desktop app, which never source ~/.zshrc. A
+     * dev-machine concern, so production skips it, and it never fails: a host
+     * that keeps its DSN out of local .env still triages through the skill.
      */
     private function claudeMcpAdvisory(): void
     {
@@ -102,23 +105,27 @@ final class DoctorCommand extends Command
 
         $dsn = Dsn::parse(config('watchtower.dsn'));
         $host = $dsn === null ? '<watchtower-host>' : $dsn['scheme'].'://'.$dsn['host_with_port'];
-        $add = sprintf(
-            "claude mcp add --transport http --scope project watchtower %s/mcp/%s --header 'Authorization: Bearer \${WATCHTOWER_TOKEN}'",
-            $host,
-            $dsn === null ? '<project-slug>' : $dsn['project_id'],
-        );
+        $repair = "Re-run php artisan watchtower:install to write the headersHelper entry, or ask Claude to repair it (the skill's connect.md).";
         $entries = $this->watchtowerMcpEntries();
 
         if ($entries === []) {
-            $this->advisory('Claude MCP', "No watchtower entry in .mcp.json. Ask Claude to connect this repo to Watchtower (the skill's connect.md), or run: {$add}", warn: true);
+            $this->advisory('Claude MCP', "No watchtower entry in .mcp.json. {$repair}", warn: true);
 
             return;
         }
 
-        $literal = array_keys(array_filter($entries, fn (array $entry): bool => ! str_contains($entry['auth'], '${WATCHTOWER_TOKEN}')));
+        $static = array_keys(array_filter($entries, fn (array $entry): bool => $entry['auth'] === 'static'));
+
+        if ($static !== []) {
+            $this->advisory('Claude MCP', implode(', ', $static).' in .mcp.json sends a static Bearer ${WATCHTOWER_TOKEN} header, which goes out empty under cron and the Claude desktop app (neither sources ~/.zshrc). '.$repair, warn: true);
+
+            return;
+        }
+
+        $literal = array_keys(array_filter($entries, fn (array $entry): bool => $entry['auth'] === 'other'));
 
         if ($literal !== []) {
-            $this->advisory('Claude MCP', implode(', ', $literal).' in .mcp.json does not send Bearer ${WATCHTOWER_TOKEN}. Never commit a token or the public DSN key; re-add it with: '.$add, warn: true);
+            $this->advisory('Claude MCP', implode(', ', $literal).' in .mcp.json has no headersHelper. Never commit a token or the public DSN key. '.$repair, warn: true);
 
             return;
         }
@@ -131,8 +138,8 @@ final class DoctorCommand extends Command
 
         $summary = implode(', ', array_map(fn (string $name, array $entry): string => "{$name} → {$entry['host']}/mcp/{$entry['project']}", array_keys($entries), $entries));
 
-        if (! $this->hasWatchtowerToken()) {
-            $this->advisory('Claude MCP', "{$summary}. WATCHTOWER_TOKEN is not set and ~/.watchtower/token is missing: mint a token at {$host}/me/access-tokens and export it before starting Claude Code.", warn: true);
+        if (! app(ClaudeMcpConfig::class)->hasRelayToken()) {
+            $this->advisory('Claude MCP', "{$summary}. No Watchtower token on this machine (Keychain claude-secret/WATCHTOWER_TOKEN, \$WATCHTOWER_TOKEN or ~/.watchtower/token): mint one at {$host}/me/access-tokens and store it in the Keychain or ~/.watchtower/token.", warn: true);
 
             return;
         }
@@ -141,7 +148,7 @@ final class DoctorCommand extends Command
     }
 
     /**
-     * @return array<string, array{host: string, project: string, auth: string}>
+     * @return array<string, array{host: string, project: string, auth: 'helper'|'static'|'other'}>
      */
     private function watchtowerMcpEntries(): array
     {
@@ -161,22 +168,15 @@ final class DoctorCommand extends Command
             $entries[(string) $name] = [
                 'host' => $match[1],
                 'project' => $match[2],
-                'auth' => (string) ($server['headers']['Authorization'] ?? ''),
+                'auth' => match (true) {
+                    is_string($server['headersHelper'] ?? null) && $server['headersHelper'] !== '' => 'helper',
+                    str_contains((string) ($server['headers']['Authorization'] ?? ''), '${WATCHTOWER_TOKEN}') => 'static',
+                    default => 'other',
+                },
             ];
         }
 
         return $entries;
-    }
-
-    private function hasWatchtowerToken(): bool
-    {
-        if ((string) getenv('WATCHTOWER_TOKEN') !== '') {
-            return true;
-        }
-
-        $home = (string) getenv('HOME');
-
-        return $home !== '' && is_file($home.'/.watchtower/token');
     }
 
     private function replayAdvisory(): void

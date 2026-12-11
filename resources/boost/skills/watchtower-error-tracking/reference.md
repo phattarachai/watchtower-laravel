@@ -27,7 +27,7 @@ The trade-off of the shared-DSN default is that the frontend DSN ships in the JS
 | Very noisy frontend (third-party scripts, extensions) | Different cooldowns, different recipients, different rate limits than backend. |
 | Different alert recipients per runtime | Frontend team owns `javascript`; backend team owns `php-laravel`. |
 
-To split: after `watchtower:install`, edit `.env` to point `VITE_SENTRY_DSN` at a second Watchtower project's DSN. Register a second MCP server for the frontend project with `claude mcp add --transport http --scope project watchtower-frontend <host>/mcp/<frontend-project-id> --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'` so Claude can triage both inboxes.
+To split: after `watchtower:install`, edit `.env` to point `VITE_SENTRY_DSN` at a second Watchtower project's DSN. Add a second MCP server, `watchtower-frontend`, to `.mcp.json` for the frontend project: a copy of the `watchtower` entry (same `headersHelper`) with the URL `<host>/mcp/<frontend-project-id>`, so Claude can triage both inboxes.
 
 ## DSN format — must be numeric
 
@@ -778,7 +778,7 @@ Valid `snooze_duration` values: `1h`, `24h`, `7d`, `30d`, `until_event`.
 
 `bash <skill-dir>/new-issues.sh` wraps these quirks for the common case: see `watch.md`.
 
-> **Privilege scope.** A PAT can read **and** triage every project its user can reach. Keep it in your shell environment, never in a repo.
+> **Privilege scope.** A PAT can read **and** triage every project its user can reach. Keep it in the macOS Keychain or `~/.watchtower/token`, never in a repo.
 
 ## Querying via MCP
 
@@ -786,23 +786,24 @@ Watchtower exposes a Model Context Protocol server at `/mcp/{project}` for Claud
 
 ### Add the server
 
-`php artisan watchtower:install` registers the MCP server with Claude Code automatically when the `claude` CLI is on PATH (use `--no-mcp` to skip). It registers with `--scope project`, so the server is written to a committed `.mcp.json` at the repo root rather than the per-machine local config — anyone who pulls the project and runs `composer install` gets the MCP after a one-time approval prompt, without re-running the installer. To register manually after the fact:
+`php artisan watchtower:install` writes the MCP server into a committed `.mcp.json` at the repo root (use `--no-mcp` to skip), merging it with any servers already there and replacing an older `watchtower` entry. Anyone who pulls the project and runs `composer install` gets the MCP after a one-time approval prompt, without re-running the installer. The entry it writes:
 
-```bash
-claude mcp add --transport http --scope project watchtower https://<watchtower-host>/mcp/<project-id-or-slug> \
-  --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'
+```json
+"watchtower": {
+    "type": "http",
+    "url": "https://<watchtower-host>/mcp/<project-id-or-slug>",
+    "headersHelper": "sh -c 't=$(security find-generic-password -s claude-secret -a WATCHTOWER_TOKEN -w 2>/dev/null); [ -n \"$t\" ] || t=$WATCHTOWER_TOKEN; [ -n \"$t\" ] || t=$(cat \"$HOME/.watchtower/token\" 2>/dev/null); printf \"{\\\"Authorization\\\":\\\"Bearer %s\\\"}\" \"$t\"'"
+}
 ```
 
-The project id is the DSN's last segment: `grep -E '^SENTRY_LARAVEL_DSN=' .env | grep -oE '[0-9]+$'`. The single quotes keep
-`${WATCHTOWER_TOKEN}` literal in `.mcp.json`; Claude Code expands it from its own environment, so export the PAT in the
-shell profile Claude Code starts from and restart it.
+The project id is the DSN's last segment: `grep -E '^SENTRY_LARAVEL_DSN=' .env | grep -oE '[0-9]+$'`. Claude Code runs
+`headersHelper` when it connects, and the helper prints the `Authorization` header from the first token it finds: the
+macOS Keychain (service `claude-secret`, account `WATCHTOWER_TOKEN`), `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`.
+A static `"headers": {"Authorization": "Bearer ${WATCHTOWER_TOKEN}"}` is expanded from Claude Code's own environment,
+which cron jobs, scheduled `claude -p` runs and the desktop app start without `~/.zshrc`, so it goes out empty there and
+the server answers 401. `claude mcp add` can't set `headersHelper`: edit `.mcp.json` or re-run `watchtower:install`.
 
-If you actually split backend and browser into two Watchtower projects (rare — see [When to split into two projects](#when-to-split-into-two-projects)), register one MCP server per project with distinct names so Claude can address each inbox:
-
-```bash
-claude mcp add --transport http --scope project watchtower-backend  <host>/mcp/<backend-project-id>  --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'
-claude mcp add --transport http --scope project watchtower-frontend <host>/mcp/<frontend-project-id> --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'
-```
+If you actually split backend and browser into two Watchtower projects (rare — see [When to split into two projects](#when-to-split-into-two-projects)), add one MCP server per project with distinct names (`watchtower-backend`, `watchtower-frontend`), each a copy of the entry above with its own `/mcp/<project-id>` URL, so Claude can address each inbox.
 
 ### Tool reference
 
@@ -856,9 +857,9 @@ The PAT holder gets read **and** mutate access to every project their teams own 
 | Either: `429 Too Many Requests` from ingest | Per-minute rate limit hit | Back off, or ask admin to raise `rate_limit_per_min` for the project |
 | `/api/v1/...` returns 401 | Sending the DSN public key (ingest-only), or the PAT is revoked / expired / not exported | Send your PAT; mint a new one at `/me/access-tokens` |
 | `/api/v1/events/{id}` returns 404 right after sending | Async ingestion hasn't drained yet | Retry after 2–5s |
-| MCP: `claude mcp add` succeeds but tool calls fail with `Unauthenticated` | `WATCHTOWER_TOKEN` not exported in the shell Claude Code started from, or the PAT is revoked | Export it (e.g. in `~/.zshrc`), restart Claude Code; mint a new PAT if revoked |
+| MCP: tool calls fail with `Unauthenticated` (401), often only from cron or the desktop app | `.mcp.json` sends a static `Bearer ${WATCHTOWER_TOKEN}` header and that process never sourced `~/.zshrc`; or no token is stored; or the PAT is revoked | Switch the entry to the `headersHelper` form (re-run `watchtower:install`), store the PAT in the Keychain or `~/.watchtower/token`, restart Claude Code; mint a new PAT if revoked |
 | MCP: 404 `Project not found` | The `/mcp/{project}` segment names a project outside your teams, or a typo | Use the DSN's numeric project id, or a slug from `GET /api/v1/me/projects` |
-| MCP: tool says "Issue not found in this project" but the issue is visible in the Watchtower UI | The issue belongs to a different Watchtower project than the one in your `/mcp/{project}` URL | Re-run `claude mcp add` with that project's id, or register a second MCP server alongside the first with a distinct name |
+| MCP: tool says "Issue not found in this project" but the issue is visible in the Watchtower UI | The issue belongs to a different Watchtower project than the one in your `/mcp/{project}` URL | Point the entry's URL at that project's id, or add a second MCP server alongside the first with a distinct name |
 | Embedded MCP returns 401 after upgrading | `WATCHTOWER_MCP_LEGACY_KEYS=false` and `.mcp.json` still sends the public key | `php artisan watchtower:project mcp-token <project>`, export the token as `WATCHTOWER_MCP_TOKEN` |
 | User tab in Watchtower is empty despite a logged-in user triggering the exception | Smart-defaults chain broken at one of three points | Check (a) `SENTRY_SEND_DEFAULT_PII=true` — without it Sentry strips request data + IP before BeforeSend runs; (b) `WATCHTOWER_USER_CONTEXT` not set to `false`; (c) the right guard is listed in `WATCHTOWER_USER_CONTEXT_GUARDS` (or it's `auto`); (d) for browser-side, the `<meta name="watchtower-user-*">` tags are in `<head>` (via `@watchtowerUser`) AND `initWatchtower()` is called. See [Smart defaults](#smart-defaults). |
 | Inbox is suddenly missing `ValidationException` / `404` / auth-fail events | BeforeSend smart-default is dropping them — this is the design | If you actually want these in the inbox, edit `watchtower.before_send.ignored_exceptions` and remove the relevant class, or set `WATCHTOWER_BEFORE_SEND=false` to disable the filter entirely. |

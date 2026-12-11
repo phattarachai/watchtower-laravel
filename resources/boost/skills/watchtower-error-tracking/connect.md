@@ -4,7 +4,7 @@ Run this when a repo should report to a central Watchtower (relay or dual mode) 
 it: no `watchtower*` entry in `.mcp.json`, no `mcp__watchtower*` tools, or `new-issues.sh` exits 2. It
 finds the host and the project without asking, writes `.mcp.json`, and repairs a stale entry.
 Standalone hosts skip it: the MCP is local (`{APP_URL}/{prefix}/mcp`, `${WATCHTOWER_MCP_TOKEN}`) and
-`watchtower:install` already registered it.
+`watchtower:install` already wrote it.
 
 An empty `WATCHTOWER_DSN` in local `.env` is often deliberate: the production DSN lives in the server's
 env so local dev doesn't report into production. **Don't fill it in.** You need the host and the
@@ -12,14 +12,21 @@ project slug, not the DSN.
 
 ## 1. Token
 
-`$WATCHTOWER_TOKEN`, else `~/.watchtower/token`. With neither, stop and tell the user the one-time
+The `.mcp.json` entry's `headersHelper` looks in three places, first hit wins: the macOS Keychain
+(service `claude-secret`, account `WATCHTOWER_TOKEN`), `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`.
+Don't rely on `$WATCHTOWER_TOKEN` alone: cron jobs and the Claude desktop app never source `~/.zshrc`,
+so an exported variable is missing there. With none of the three, stop and tell the user the one-time
 bootstrap. Never ask for the token in chat:
 
 1. Mint a personal access token at `https://<watchtower-host>/me/access-tokens`.
-2. Save it with `mkdir -p ~/.watchtower && (umask 077; cat > ~/.watchtower/token)` (paste, then
-   Ctrl-D), so it stays out of shell history.
-3. Add `export WATCHTOWER_TOKEN="$(cat ~/.watchtower/token)"` and
-   `export WATCHTOWER_URL=https://<watchtower-host>` to the shell profile, then restart Claude Code.
+2. Store it where every process can read it, so it stays out of shell history:
+   - macOS: `security add-generic-password -U -s claude-secret -a WATCHTOWER_TOKEN -w` (it prompts for the token).
+   - Linux and servers: `mkdir -p ~/.watchtower && (umask 077; cat > ~/.watchtower/token)` (paste, then Ctrl-D).
+3. Optionally add `export WATCHTOWER_URL=https://<watchtower-host>` to the shell profile, so the skill
+   finds the host when `.env` has no DSN. Restart Claude Code.
+
+For the REST calls below, read the token the same way:
+`TOKEN=$(security find-generic-password -s claude-secret -a WATCHTOWER_TOKEN -w 2>/dev/null || echo "${WATCHTOWER_TOKEN:-$(cat ~/.watchtower/token 2>/dev/null)}")`.
 
 Without a token you can still write `.mcp.json` (step 4) if the slug is already known.
 
@@ -39,7 +46,7 @@ a central one: stop here and use that host's own MCP.
 ## 3. Project
 
 ```bash
-curl -fsS -H "Authorization: Bearer $WATCHTOWER_TOKEN" https://<watchtower-host>/api/v1/me/projects \
+curl -fsS -H "Authorization: Bearer $TOKEN" https://<watchtower-host>/api/v1/me/projects \
   | jq -r '.data[] | "\(.slug)\t\(.name)\t\(.team_slug)"'
 ```
 
@@ -51,17 +58,22 @@ ambiguous, list the candidates and ask. A slug can differ from the repo name, so
 
 ## 4. Register
 
-One entry per project: `watchtower` for the main slug, `watchtower-<suffix>` for each sibling. This is
-the same command `watchtower:install` runs:
+One entry per project: `watchtower` for the main slug, `watchtower-<suffix>` for each sibling. Write
+it into `.mcp.json` under `mcpServers`, keeping every other server; this is the entry
+`watchtower:install` writes (`claude mcp add` can't set `headersHelper`, so edit the file):
 
-```bash
-claude mcp add --transport http --scope project watchtower https://<watchtower-host>/mcp/<slug> \
-  --header 'Authorization: Bearer ${WATCHTOWER_TOKEN}'
+```json
+"watchtower": {
+    "type": "http",
+    "url": "https://<watchtower-host>/mcp/<slug>",
+    "headersHelper": "sh -c 't=$(security find-generic-password -s claude-secret -a WATCHTOWER_TOKEN -w 2>/dev/null); [ -n \"$t\" ] || t=$WATCHTOWER_TOKEN; [ -n \"$t\" ] || t=$(cat \"$HOME/.watchtower/token\" 2>/dev/null); printf \"{\\\"Authorization\\\":\\\"Bearer %s\\\"}\" \"$t\"'"
+}
 ```
 
-If an entry exists but points at the wrong host or slug, or carries a literal token or the DSN key,
-run `claude mcp remove --scope project <name>` and add it again. The single quotes keep `${WATCHTOWER_TOKEN}`
-literal. Never commit a token.
+Claude Code runs the helper at connect time, so the committed file holds no token. If an entry exists
+but points at the wrong host or slug, carries a literal token or the DSN key, or sends a static
+`"headers": {"Authorization": "Bearer ${WATCHTOWER_TOKEN}"}` (it goes out empty under cron and the
+desktop app), replace it with the entry above. Never commit a token.
 
 New MCP servers load only after Claude Code restarts. Until then, use REST through `new-issues.sh`,
 which reads the same `.mcp.json`. Tell the user `.mcp.json` changed and should be committed; commit it

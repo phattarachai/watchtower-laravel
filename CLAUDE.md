@@ -22,7 +22,7 @@ It will:
 3. Patch `bootstrap/app.php` so `Integration::handles($exceptions)` runs inside `withExceptions(...)`.
 4. Publish `config/watchtower.php`.
 5. If a Vite config exists, set `VITE_SENTRY_DSN` (same value as `SENTRY_LARAVEL_DSN`), `VITE_SENTRY_TUNNEL=/api/watchtower-relay`, and `VITE_SENTRY_ENVIRONMENT=${APP_ENV}`. To split backend and frontend into two Watchtower projects, edit `VITE_SENTRY_DSN` in `.env` after install — see the skill's `reference.md` § "When to split into two projects".
-6. If `claude` (Claude Code CLI) is on PATH, register the Watchtower HTTP MCP server with `--scope project` (writes a committed `.mcp.json` so teammates get the MCP on `composer install`, not just the machine that ran install). The bearer is the literal `${WATCHTOWER_TOKEN}` (relay: the user's PAT, URL `/mcp/{project_id}`) or `${WATCHTOWER_MCP_TOKEN}` (embedded: a per-project MCP token the install mints once) — never the public DSN key, which ships to browsers. Pass `--no-mcp` to skip.
+6. Merge the Watchtower HTTP MCP server into the committed `.mcp.json` (keeping other servers, replacing an older `watchtower` entry) so teammates get the MCP on `composer install`. It writes the file directly because `claude mcp add` can't set `headersHelper`. Relay (URL `/mcp/{project_id}`, the user's PAT): a `headersHelper` that reads the Keychain (`claude-secret` / `WATCHTOWER_TOKEN`), then `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`, because a static `${WATCHTOWER_TOKEN}` header goes out empty under cron and the desktop app. Embedded: a static `Bearer ${WATCHTOWER_MCP_TOKEN}` header, a per-project token the install mints once. Never the public DSN key, which ships to browsers. The entry lives in `Support\ClaudeMcpConfig`. Pass `--no-mcp` to skip.
 
 ## Browser init
 
@@ -99,6 +99,6 @@ Then check the issues page on the upstream Watchtower instance.
 The package ships the canonical Claude skill at `resources/boost/skills/watchtower-error-tracking/`. Laravel Boost auto-discovers it on `php artisan boost:install --skills`.
 
 When editing the skill, keep `SKILL.md` and `reference.md` in sync with `src/Console/InstallCommand.php` (especially the MCP registration behavior).
-`connect.md` repeats the installer's MCP entry (name, URL, `${WATCHTOWER_TOKEN}` bearer), and so does the
-`watchtower:doctor` "Claude MCP" advisory. `new-issues.sh` (tested by `tests/js/new-issues.test.mjs`) and
+`connect.md`, `SKILL.md` and `reference.md` repeat the installer's MCP entry (name, URL, `headersHelper`), and the
+`watchtower:doctor` "Claude MCP" advisory checks for it. `new-issues.sh` (tested by `tests/js/new-issues.test.mjs`) and
 `reference.md` § "Event payload shape" follow the central server's REST shapes.

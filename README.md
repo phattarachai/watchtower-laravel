@@ -215,13 +215,20 @@ Install `laravel/mcp` and the server is mounted at `/{prefix}/mcp`. It authentic
 `list_issues`, `get_issue`, `list_events`, `get_event`, `get_stats`, `resolve_issue`, `ignore_issue`,
 `unresolve_issue`, `snooze_issue`.
 
-```bash
-claude mcp add --transport http --scope project watchtower https://your-app.test/watchtower/mcp \
-  --header 'Authorization: Bearer ${WATCHTOWER_MCP_TOKEN}'
+```json
+{
+    "mcpServers": {
+        "watchtower": {
+            "type": "http",
+            "url": "https://your-app.test/watchtower/mcp",
+            "headers": { "Authorization": "Bearer ${WATCHTOWER_MCP_TOKEN}" }
+        }
+    }
+}
 ```
 
-`watchtower:install` mints the first project's token, prints it once, and runs this for you when the `claude` CLI is on
-PATH. Mint or replace a token with `watchtower:project mcp-token {id|slug}`; only its hash is stored. Export it as
+`watchtower:install` mints the first project's token, prints it once, and merges this entry into the committed
+`.mcp.json`, keeping any servers already there (`--no-mcp` skips it). Mint or replace a token with `watchtower:project mcp-token {id|slug}`; only its hash is stored. Export it as
 `WATCHTOWER_MCP_TOKEN` in the shell Claude Code starts from: `.mcp.json` keeps the variable name, never the token.
 
 The public key in a DSN ships to every browser, so it is not a read credential. Until you set
