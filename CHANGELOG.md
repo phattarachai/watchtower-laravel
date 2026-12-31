@@ -9,6 +9,16 @@ This file records anything released before that automation landed.
 
 ## Upgrade notes
 
+### 1.13.0
+
+- **A relay app can report to a standalone host.** With `WATCHTOWER_DSN=https://{key}@{host}/watchtower/{id}` the
+  browser relay now posts to that project's ingest endpoint. Before, it refused a DSN with a path prefix and answered
+  503, so only backend errors arrived. One standalone Watchtower can now collect several apps: create a project for each
+  with `watchtower:project create`, and set the other apps to `WATCHTOWER_MODE=relay` with the DSN it prints.
+- **A read-only API for tools** at `GET /{prefix}/api/v1/fix-candidates`, off by default. It has its own expiring tokens
+  (`watchtower:read-token`), which can't change an issue or open the MCP server. Run `php artisan migrate` (adds
+  `watchtower_read_tokens`), then set `WATCHTOWER_READ_API_ENABLED=true`. See the README's "Read API".
+
 ### 1.12.0
 
 - **The relay MCP entry now resolves its token through a `headersHelper`.** `watchtower:install` writes `.mcp.json`

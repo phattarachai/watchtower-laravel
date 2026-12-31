@@ -86,3 +86,13 @@ it('queues the forward job when async is enabled', function (): void {
 
     expect($history)->toHaveCount(0);
 });
+
+it('relays to a standalone host through the ingest endpoint of the project', function (): void {
+    config()->set('watchtower.dsn', 'https://abc123@shop.test/watchtower/3');
+    $history = [];
+    bindMockGuzzle([new GuzzleResponse(200, ['Content-Type' => 'application/json'], '{"id":"evt_1"}')], $history);
+
+    $this->call('POST', '/api/watchtower-relay', content: '{"dsn":"https://abc123@shop.test/watchtower/3"}'."\n{}\n{}")->assertOk();
+
+    expect((string) $history[0]['request']->getUri())->toBe('https://shop.test/watchtower/api/3/envelope?sentry_version=7&sentry_key=abc123');
+});

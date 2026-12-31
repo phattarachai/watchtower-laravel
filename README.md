@@ -119,6 +119,7 @@ is reported by name. It exits non-zero while something still needs fixing, so yo
 | `watchtower:project create "Name"`          | New project; prints its DSN. `--platform=` to override `laravel`.   |
 | `watchtower:project rotate-key {id\|slug}`  | Issue a fresh public key.                                           |
 | `watchtower:project mcp-token {id\|slug}`   | Mint (or replace) the project's MCP token; shown once.              |
+| `watchtower:read-token {list\|create\|revoke}` | Tokens for the [read API](#read-api).                            |
 | `watchtower:project activate/deactivate`    | Stop or resume accepting events for one project.                    |
 | `watchtower:prune`                          | Drop events past retention (scheduled daily on its own).            |
 | `watchtower:test`                           | Print the resolved config and send a test exception and envelope.  |
@@ -235,6 +236,31 @@ The public key in a DSN ships to every browser, so it is not a read credential. 
 `WATCHTOWER_MCP_LEGACY_KEYS=false`, the server still accepts it with a logged deprecation, so upgrading never breaks an
 existing `.mcp.json`. The default flips to `false` in the next major release.
 
+## Read API
+
+A tool that collects errors, such as a nightly fixer, should not hold an MCP token: that one can also resolve and
+ignore issues, and reads whole events. Set `WATCHTOWER_READ_API_ENABLED=true`, run `php artisan migrate`, and give the
+tool a read token instead:
+
+```bash
+php artisan watchtower:read-token create fixer --project=shop --project=storefront --days=90   # shown once
+php artisan watchtower:read-token list                                                         # expiry, last use, IP
+php artisan watchtower:read-token revoke 1
+```
+
+```bash
+curl -H "Authorization: Bearer $READ_TOKEN" "https://your-app.test/watchtower/api/v1/fix-candidates?since_hours=24"
+```
+
+It answers the unresolved `error` and `fatal` issues last seen in the window (at most 168 hours, 100 issues) of the
+projects the token names, loudest first: title, counts, environment, permalink, and a prompt with the stack trace.
+
+- `GET` only, header only, 30 requests a minute. Tokens are stored as hashes and always expire (365 days at most).
+- A read token does not open the MCP server, and a DSN key or an MCP token does not open the read API.
+- Users, cookies, headers, request bodies, query strings and breadcrumbs are never sent. Emails, phone numbers and long
+  digit runs in messages are masked. An exception message can still quote other data, so treat the answer as internal.
+- Anyone can send an event with a browser DSN. Treat titles and messages as untrusted text, above all in an AI prompt.
+
 ## Relay and dual mode
 
 The package can also report to a separate, central **Watchtower server**, a self-hosted instance that collects
@@ -250,8 +276,12 @@ php artisan watchtower:install --dsn=https://{public_key}@watchtower.example.com
 php artisan watchtower:install --mode=dual --dsn=https://{public_key}@watchtower.example.com/42
 ```
 
-The browser relay forwards to an endpoint that only a Watchtower server has, so a relay DSN can't point at sentry.io
-or another Sentry host. To report to Sentry itself, use `sentry/sentry-laravel` on its own.
+The server can also be another app's **standalone** install, so several apps share one inbox: create a project for each
+there (`watchtower:project create "Shop"`) and give each app the DSN it prints, prefix included
+(`https://{key}@{host}/watchtower/{id}`). The browser relay then posts to that project's ingest endpoint.
+
+The browser relay forwards to an endpoint that only a Watchtower has, so a relay DSN can't point at sentry.io or another
+Sentry host. To report to Sentry itself, use `sentry/sentry-laravel` on its own.
 
 Set `WATCHTOWER_RELAY_ASYNC=true` to forward through a queued `ForwardEnvelope` job. The relay then returns
 `202 {"queued": true}` straight away, and the worker does the upstream POST. An unreachable upstream or a 5xx is
@@ -360,6 +390,7 @@ WATCHTOWER_REPLAY_RETENTION_DAYS=30  # watchtower:prune deletes the objects with
 | `WATCHTOWER_UI_THEME`         | `auto`                      | `auto` goes dark under the host's `.dark` class; `light` or `dark` pins it. |
 | `WATCHTOWER_MCP_ENABLED`      | `true`                      | Mount the MCP server (needs `laravel/mcp`).                      |
 | `WATCHTOWER_MCP_LEGACY_KEYS`  | `true`                      | Also accept a project's public DSN key on the MCP server (deprecated). |
+| `WATCHTOWER_READ_API_ENABLED` | `false`                    | Serve the read-only [fix-candidates endpoint](#read-api).        |
 | `WATCHTOWER_QUEUE_CONNECTION` | _(default connection)_      | Queue connection for `ProcessEventJob` and alert mail.           |
 | `WATCHTOWER_QUEUE_NAME`       | _(default queue)_           | Queue for `ProcessEventJob` and alert mail. Recommended: `watchtower`. |
 | `WATCHTOWER_RATE_LIMIT_PER_MIN` | `300`                     | Events per minute per project, on every ingest path.             |

@@ -36,5 +36,6 @@ abstract class ServerTestCase extends TestCase
         $app['config']->set('watchtower.server.path', 'watchtower');
         $app['config']->set('database.default', 'testing');
         $app['config']->set('queue.default', 'sync');
+        $app['config']->set('watchtower.server.read_api.enabled', true);
     }
 }

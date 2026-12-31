@@ -11,6 +11,7 @@ use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Phattarachai\WatchtowerLaravel\Server\Mcp\McpRegistrar;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Server\Models\ReadToken;
 use Phattarachai\WatchtowerLaravel\Server\Replays\ReplayStorage;
 use Phattarachai\WatchtowerLaravel\Server\Sentry\LocalTransport;
 use Phattarachai\WatchtowerLaravel\Server\Ui\UiPage;
@@ -104,6 +105,13 @@ final class DoctorCommand extends Command
         }
 
         $dsn = Dsn::parse(config('watchtower.dsn'));
+
+        if ($dsn !== null && $dsn['prefix'] !== '') {
+            $this->advisory('Claude MCP', 'The DSN names a standalone Watchtower at '.Dsn::home($dsn).': its MCP server is '.Dsn::home($dsn).'/mcp, with a token minted there.');
+
+            return;
+        }
+
         $host = $dsn === null ? '<watchtower-host>' : $dsn['scheme'].'://'.$dsn['host_with_port'];
         $repair = "Re-run php artisan watchtower:install to write the headersHelper entry, or ask Claude to repair it (the skill's connect.md).";
         $entries = $this->watchtowerMcpEntries();
@@ -263,6 +271,7 @@ final class DoctorCommand extends Command
         $failures += $this->queueCheck();
         $this->redisMemoryAdvisory();
         $this->mcpAdvisory();
+        $this->readApiAdvisory();
         $this->embeddedReplayAdvisory();
 
         return $failures + $this->selfCaptureCheck();
@@ -494,6 +503,29 @@ final class DoctorCommand extends Command
         }
 
         $this->advisory('MCP server', 'Mounted at '.McpRegistrar::route().' — authenticates with project MCP tokens.');
+    }
+
+    private function readApiAdvisory(): void
+    {
+        if (! config('watchtower.server.read_api.enabled', false)) {
+            return;
+        }
+
+        $token = new ReadToken;
+
+        if (! Schema::connection($token->getConnectionName())->hasTable($token->getTable())) {
+            $this->advisory('Read API', 'Enabled, but its token table is missing. Run `php artisan migrate`.', warn: true);
+
+            return;
+        }
+
+        $expiry = ReadToken::query()->where('expires_at', '>', now())->max('expires_at');
+
+        match (true) {
+            $expiry === null => $this->advisory('Read API', 'Enabled, but no token is valid. Create one with `php artisan watchtower:read-token create <name> --project=<slug>`, or turn it off.', warn: true),
+            now()->addDays(14)->greaterThan($expiry) => $this->advisory('Read API', "Enabled. The last valid token expires {$expiry}.", warn: true),
+            default => $this->advisory('Read API', 'Enabled, read-only.'),
+        };
     }
 
     private function selfCaptureCheck(): int

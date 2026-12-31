@@ -40,3 +40,8 @@ it('leaves the Sentry transport alone when self-capture is loopback', function (
 
     expect(app(ClientBuilder::class)->getTransport())->not->toBeInstanceOf(LocalTransport::class);
 });
+
+it('keeps the read API off by default', function (): void {
+    expect(config('watchtower.server.read_api.enabled'))->toBeFalse()
+        ->and(Route::has('watchtower.server.fix-candidates'))->toBeFalse();
+});

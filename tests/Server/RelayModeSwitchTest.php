@@ -10,6 +10,7 @@ use GuzzleHttp\Psr7\Response as GuzzleResponse;
 use Phattarachai\WatchtowerLaravel\Server\Models\Event;
 use Phattarachai\WatchtowerLaravel\Server\Models\IssueGroup;
 use Phattarachai\WatchtowerLaravel\Server\Models\Project;
+use Phattarachai\WatchtowerLaravel\Support\Dsn;
 use Phattarachai\WatchtowerLaravel\Tests\Support\SentryEnvelope;
 
 /**
@@ -79,4 +80,27 @@ it('forwards without touching local storage in relay mode', function (): void {
     $response->assertSuccessful();
     expect($history)->toHaveCount(1)
         ->and(Event::count())->toBe(0);
+});
+
+it('does not forward to itself when dual mode has no upstream DSN of its own', function (): void {
+    config()->set('watchtower.mode', 'dual');
+    config()->set('app.url', 'https://app.test');
+    $project = makeWatchtowerProject();
+    config()->set('watchtower.dsn', $project->buildDsn('https://app.test'));
+    $history = [];
+    bindGuzzleHistory([], $history);
+
+    $this->call('POST', '/api/watchtower-relay', content: tunnelEnvelope($project))->assertServiceUnavailable();
+
+    expect($history)->toHaveCount(0)->and(Event::count())->toBe(1);
+});
+
+it('is accepted by a standalone host when another app relays to it', function (): void {
+    $project = makeWatchtowerProject();
+    $dsn = $project->buildDsn('https://app.test');
+    $body = tunnelEnvelope($project);
+
+    $this->call('POST', Dsn::upstream(Dsn::parse($dsn), $dsn), content: $body)->assertSuccessful();
+
+    expect(Event::sole()->project_id)->toBe($project->id);
 });
