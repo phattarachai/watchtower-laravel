@@ -21,6 +21,7 @@ use Phattarachai\WatchtowerLaravel\Console\DoctorCommand;
 use Phattarachai\WatchtowerLaravel\Console\InstallCommand;
 use Phattarachai\WatchtowerLaravel\Console\ProjectCommand;
 use Phattarachai\WatchtowerLaravel\Console\PruneCommand;
+use Phattarachai\WatchtowerLaravel\Console\ReadTokenCommand;
 use Phattarachai\WatchtowerLaravel\Console\TestCommand;
 use Phattarachai\WatchtowerLaravel\Http\Middleware\WatchtowerUserContext;
 use Phattarachai\WatchtowerLaravel\Sentry\BeforeSend;
@@ -220,6 +221,7 @@ class WatchtowerServiceProvider extends ServiceProvider
                 TestCommand::class,
                 DoctorCommand::class,
                 ProjectCommand::class,
+                ReadTokenCommand::class,
                 PruneCommand::class,
             ]);
         }

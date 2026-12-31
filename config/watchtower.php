@@ -52,6 +52,16 @@ return [
             'legacy_keys' => filter_var(env('WATCHTOWER_MCP_LEGACY_KEYS', true), FILTER_VALIDATE_BOOL),
         ],
 
+        // A read-only endpoint, GET /{path}/api/v1/fix-candidates, for a tool that
+        // collects the unresolved errors of one or more projects. It has its own
+        // tokens (`watchtower:read-token`), which can't reach the MCP server or
+        // change anything, and it never answers with users, cookies, headers,
+        // request bodies or breadcrumbs. Off unless you turn it on.
+        'read_api' => [
+            'enabled' => filter_var(env('WATCHTOWER_READ_API_ENABLED', false), FILTER_VALIDATE_BOOL),
+            'middleware' => ['throttle:30,1'],
+        ],
+
         // Where ProcessEventJob runs. null = the host's default connection and
         // queue. Recommended: a dedicated queue (WATCHTOWER_QUEUE_NAME=watchtower)
         // with its own Horizon supervisor, so a burst of error events can never

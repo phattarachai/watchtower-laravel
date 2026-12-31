@@ -460,6 +460,13 @@ class InstallCommand extends Command
             return;
         }
 
+        if ($parsed['prefix'] !== '') {
+            $this->registerMcp(ClaudeMcpConfig::embeddedEntry(Dsn::home($parsed).'/mcp'), $dryRun);
+            $this->line('The DSN names a standalone Watchtower. Mint this project\'s MCP token in that app with `php artisan watchtower:project mcp-token '.$parsed['project_id'].'` and export it as WATCHTOWER_MCP_TOKEN. Never commit it.');
+
+            return;
+        }
+
         $host = sprintf('%s://%s', $parsed['scheme'], $parsed['host_with_port']);
 
         $this->registerMcp(ClaudeMcpConfig::relayEntry(sprintf('%s/mcp/%d', $host, $parsed['project_id'])), $dryRun);
@@ -522,6 +529,7 @@ class InstallCommand extends Command
             $this->error('Invalid Watchtower DSN.');
             $this->line('Expected format: http://{public_key}@{host}/{numeric-project-id}');
             $this->line('Example:         http://abc123@watchtower.test/42');
+            $this->line('Standalone host: https://abc123@shop.test/watchtower/2');
 
             return null;
         }

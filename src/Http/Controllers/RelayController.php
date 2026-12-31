@@ -69,12 +69,12 @@ class RelayController
         $relayPath = (string) config('watchtower.relay.path', '/api/watchtower-relay');
         $parsed = Dsn::parse(config('watchtower.dsn'), $relayPath);
 
-        if ($parsed === null) {
+        if ($parsed === null || $this->isThisApp($parsed)) {
             return new JsonResponse(['error' => 'watchtower_dsn_missing'], 503);
         }
 
-        $upstream = $parsed['scheme'].'://'.$parsed['host_with_port'].$relayPath;
         $body = $request->getContent();
+        $upstream = Dsn::upstream($parsed, $this->envelopeDsn($body));
         $headers = $this->forwardedHeaders($request);
         $replay = ReplayEnvelope::isReplay($body, $request->header('Content-Encoding'));
 
@@ -92,6 +92,27 @@ class RelayController
         }
 
         return $this->forwardSync($upstream, $body, $headers, gzip: ! $replay);
+    }
+
+    /**
+     * In dual mode an unset WATCHTOWER_DSN falls back to SENTRY_LARAVEL_DSN,
+     * this app's own project: forwarding there would store every event twice.
+     *
+     * @param  array{host: string, prefix: string}  $dsn
+     */
+    private function isThisApp(array $dsn): bool
+    {
+        return config('watchtower.mode', 'relay') === 'dual'
+            && $dsn['prefix'] !== ''
+            && $dsn['prefix'] === trim((string) config('watchtower.server.path', 'watchtower'), '/')
+            && $dsn['host'] === parse_url((string) config('app.url'), PHP_URL_HOST);
+    }
+
+    private function envelopeDsn(string $body): ?string
+    {
+        $header = json_decode(strtok($body, "\n") ?: '', associative: true);
+
+        return is_array($header) && is_string($header['dsn'] ?? null) ? $header['dsn'] : null;
     }
 
     /**

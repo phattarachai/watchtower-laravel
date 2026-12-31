@@ -1,7 +1,7 @@
 ---
 name: watchtower-error-tracking-reference
 description: 'End-to-end install reference for wiring Watchtower error tracking into a new project. Covers Laravel backends (via the phattarachai/watchtower-laravel package, one command — including the package''s smart defaults: multi-guard user-context middleware, BeforeSend noise filter + secret scrubbing, breadcrumb env keys), the embedded standalone/dual server the same package can run inside the host app, browser JavaScript frontends (via @sentry/browser with the tunnel option and the published initWatchtower helper), the verify-via-REST flow, the project-scoped MCP server for in-conversation triage from Claude Code, and troubleshooting. Read this when SKILL.md directs you here, or when the user wants to install, configure, verify, triage, or troubleshoot Watchtower error tracking.'
-version: 2026.09.30.2
+version: 2026.12.31.1
 ---
 
 # Watchtower install — reference
@@ -157,6 +157,7 @@ Either way, **Watchtower's own queue failures are never self-captured.** Anythin
 | `WATCHTOWER_UI_LOGIN_ROUTE` | `login` | Route name (or URL) a rejected **guest** is redirected to. `null` 403s instead. |
 | `WATCHTOWER_UI_THEME` | `auto` | `auto` turns the console dark under a `.dark` ancestor (the starter kits put it on `<html>`); `light` or `dark` pins it. |
 | `WATCHTOWER_MCP_ENABLED` | `true` | Registration is skipped anyway when `laravel/mcp` isn't installed. |
+| `WATCHTOWER_READ_API_ENABLED` | `false` | Serve the read-only `GET /{prefix}/api/v1/fix-candidates` — see [Read API](#read-api). |
 | `WATCHTOWER_RATE_LIMIT_PER_MIN` | `300` | Per-project event budget per minute, over the host's cache store — no Redis needed. Applies to **every** ingest path: the HTTP endpoint (429 once spent), the relay, and in-process self-capture. `0` disables. |
 | `WATCHTOWER_RATE_LIMIT_PER_FINGERPRINT_PER_MIN` | `20` | Per-issue budget, so one hot error can't spend the project's budget or flood the queue. `0` disables. |
 | `WATCHTOWER_MAX_PAYLOAD_BYTES` | `1048576` | Reject bigger envelope bodies (as sent). A gzip body may inflate to at most 20× this. |
@@ -179,6 +180,12 @@ Array-only knobs under `watchtower.server.ingest`: `allowed_event_fields`, `allo
 
 The console is open in the `local` environment and closed everywhere else until the host registers a check — `Watchtower::auth(fn ($request) => …)`, or a `viewWatchtower` gate. The `AuthorizeUi` middleware is appended by the service provider and cannot be removed by editing `watchtower.server.ui.middleware`.
 
+### Read API
+
+`GET /{prefix}/api/v1/fix-candidates?since_hours=24` (max 168) for a tool that collects errors. It is off until `WATCHTOWER_READ_API_ENABLED=true` and `php artisan migrate`. Mint a token per tool with `watchtower:read-token create <name> --project=<slug> --days=90`; it is shown once, stored as a hash, always expires, and reads only the projects it names. It can't open the MCP server or change an issue, and DSN keys and MCP tokens are refused here.
+
+The answer is an allowlist: title, level, counts, times, environment, server name, permalink, project slug and a prompt with the stack trace. Users, cookies, headers, bodies, query strings and breadcrumbs are never sent; emails, phone numbers and long digit runs are masked. Titles and messages are still untrusted text (anyone can post with a browser DSN), so a prompt built from them must say so.
+
 ### Alerts
 
 Rules live on `watchtower_alert_rules` and use the same types and suppression semantics as the central server. The one difference: **recipients are the literal addresses in the rule's `targets.emails`** — there is no user directory, so `targets.user_ids` and per-user mute preferences have no meaning. Nothing is seeded, so a fresh project alerts on nothing until you add a rule (console → Alerts, or `POST /{prefix}/alerts`). Publish `--tag=watchtower-views` to override the alert mailable.
@@ -189,6 +196,7 @@ Rules live on `watchtower_alert_rules` and use the same types and suppression se
 |---|---|
 | `watchtower:doctor` | The verification step for embedded installs. Checks tables, routes, the published Inertia page, the Vite alias, the Tailwind lines, an active project, and that self-capture is bound. Advisories for mailer, queue driver and missing `laravel/mcp`. |
 | `watchtower:project {list\|create\|rotate-key\|activate\|deactivate}` | Project management without a browser. `list` prints keys and DSNs. |
+| `watchtower:read-token {list\|create\|revoke}` | Tokens for the [read API](#read-api). |
 | `watchtower:prune` | Scheduled daily by the package. Deletes events past retention and notification rows older than 90 days; issue groups survive. |
 
 ### Production queue and Redis
@@ -894,5 +902,5 @@ Boost re-copies the skill files into `.claude/skills/watchtower-error-tracking/`
 
 This skill is feature-complete for Phase 6. Remaining items, deferred until real need shows up:
 
-- Read-only tokens. A PAT reads, triages and provisions; an embedded MCP token reads and triages its project. Add narrower abilities if tokens ever go to people outside the owner's teams.
+- Read-only MCP tokens. A PAT reads, triages and provisions; an embedded MCP token reads and triages its project. For read-only access an embedded install has the [Read API](#read-api).
 - Bulk triage tools (`resolve_many`, `snooze_many`). Not needed until agents complain about one-at-a-time mutations.

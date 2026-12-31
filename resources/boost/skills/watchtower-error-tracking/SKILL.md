@@ -1,7 +1,7 @@
 ---
 name: watchtower-error-tracking
 description: "Wire Watchtower (self-hosted, Sentry-compatible) into a Laravel or browser app and triage its issues: sweep the production inbox, or watch it after a deploy. Triggers on \"Watchtower\", \"set up error tracking\", \"sweep production issues\", \"monitor watchtower\", \"เฝ้า error หลัง deploy\", WATCHTOWER_DSN, or SENTRY_LARAVEL_DSN."
-version: 2026.11.30.1
+version: 2026.12.31.1
 ---
 
 # Watchtower error tracking
@@ -31,7 +31,7 @@ Config lives in `config/watchtower.php`; every default above is opt-out via env 
 | `standalone` | One app, no second host to run, or the errors must not leave this machine. Also the right answer when the app has child services (a WordPress site, a Next.js frontend) that need somewhere to report. | Own `watchtower_*` tables, ingest endpoint, Inertia console at `/{prefix}` (Inertia + React hosts only), alert emails, MCP server. |
 | `dual` | Browser errors should keep flowing to the central fleet inbox, but server-side detail stays local. | Both — but note the asymmetry below. |
 
-Relay and dual need a central Watchtower server. In the commands below, `<watchtower-host>` is that server's host: the part after `@` in `WATCHTOWER_DSN`. The browser relay forwards to `/api/watchtower-relay` on it, an endpoint only a Watchtower server has, so a relay DSN can't point at sentry.io.
+Relay and dual need a central Watchtower server. In the commands below, `<watchtower-host>` is that server's host: the part after `@` in `WATCHTOWER_DSN`. The browser relay forwards to `/api/watchtower-relay` on it, an endpoint only a Watchtower server has, so a relay DSN can't point at sentry.io. Since 1.13.0 another app's **standalone** install works as that server too: see [Pointing child apps at a standalone host](#pointing-child-apps-at-a-standalone-host).
 
 > **Dual is not a mirror.** Browser envelopes are stored locally *and* forwarded upstream; this app's own backend exceptions land only in the local store, because the install points `SENTRY_LARAVEL_DSN` at the local project.
 
@@ -95,6 +95,10 @@ Any Sentry SDK — WordPress, Next.js, another Laravel service — reports to th
 ```
 
 e.g. `https://ab12…@shop.test/watchtower/2`. Create the project with `watchtower:project create "Storefront"` and copy the DSN it prints. **The prefix goes in front of the project id and there is no `api` segment** — the SDK appends `/api/{project_id}/envelope/` itself, so that DSN resolves to `https://shop.test/watchtower/api/2/envelope/`. Adding `api` yourself, or dropping the prefix, produces a silent 404 per event. Browser SDKs on a different origin still want a `tunnel` (see `reference.md` § "Browser-only setup").
+
+A Laravel child app runs this package in `relay` mode (1.13.0+) with that DSN in `WATCHTOWER_DSN` and `SENTRY_LARAVEL_DSN`: its own `/api/watchtower-relay` tunnel then posts browser events to the standalone host's ingest endpoint. An older version answers 503 for a DSN with a prefix, so only backend errors arrive.
+
+A tool that only collects errors from the standalone host gets a **read token**, not an MCP token: `reference.md` § "Read API".
 
 ## Provision the project (headless)
 
