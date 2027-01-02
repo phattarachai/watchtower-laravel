@@ -9,7 +9,7 @@ use Phattarachai\WatchtowerLaravel\Server\Models\Project;
 use Phattarachai\WatchtowerLaravel\Server\Models\ReadToken;
 
 /**
- * Tokens for the read-only API of an embedded install.
+ * @see .ai/documents/read-api.md
  */
 class ReadTokenCommand extends Command
 {

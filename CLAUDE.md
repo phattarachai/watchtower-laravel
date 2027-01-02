@@ -6,60 +6,10 @@ Sentry-compatible error tracking for Laravel. The public story is **standalone m
 
 `inertiajs/inertia-laravel` is only suggested. Everything that touches it stays behind `UiPage::available()`, so a relay-only or headless Livewire/Filament host never needs it.
 
-## Install path
-
-```bash
-composer require phattarachai/watchtower-laravel
-php artisan watchtower:install --dsn=http://{key}@{host}/{numeric-project-id}
-```
-
-The install command is idempotent. Pass `--dry-run` to preview.
-
-It will:
-
-1. Validate the DSN (project segment must be numeric — stock Sentry SDKs reject non-numeric).
-2. Write `WATCHTOWER_DSN` + `SENTRY_LARAVEL_DSN` to `.env`.
-3. Patch `bootstrap/app.php` so `Integration::handles($exceptions)` runs inside `withExceptions(...)`.
-4. Publish `config/watchtower.php`.
-5. If a Vite config exists, set `VITE_SENTRY_DSN` (same value as `SENTRY_LARAVEL_DSN`), `VITE_SENTRY_TUNNEL=/api/watchtower-relay`, and `VITE_SENTRY_ENVIRONMENT=${APP_ENV}`. To split backend and frontend into two Watchtower projects, edit `VITE_SENTRY_DSN` in `.env` after install — see the skill's `reference.md` § "When to split into two projects".
-6. Merge the Watchtower HTTP MCP server into the committed `.mcp.json` (keeping other servers, replacing an older `watchtower` entry) so teammates get the MCP on `composer install`. It writes the file directly because `claude mcp add` can't set `headersHelper`. Relay (URL `/mcp/{project_id}`, the user's PAT): a `headersHelper` that reads the Keychain (`claude-secret` / `WATCHTOWER_TOKEN`), then `$WATCHTOWER_TOKEN`, then `~/.watchtower/token`, because a static `${WATCHTOWER_TOKEN}` header goes out empty under cron and the desktop app. Embedded: a static `Bearer ${WATCHTOWER_MCP_TOKEN}` header, a per-project token the install mints once. Never the public DSN key, which ships to browsers. The entry lives in `Support\ClaudeMcpConfig`. Pass `--no-mcp` to skip.
-
-## Browser init
-
-Paste into your Vite entry (e.g. `resources/js/app.js`):
-
-```js
-import * as Sentry from '@sentry/browser';
-
-Sentry.init({
-    dsn: import.meta.env.VITE_SENTRY_DSN,
-    tunnel: import.meta.env.VITE_SENTRY_TUNNEL,
-    environment: import.meta.env.VITE_SENTRY_ENVIRONMENT,
-});
-```
-
-## Browser-side Livewire rules
-
-`resources/js/livewire.js` holds the `beforeSend` hook `watchtower.js` imports: it drops Livewire's
-transient noise (419, cancelled `wire:navigate`, torn-down component, all-null response) and restates
-its genuine failures — which Livewire rejects as a raw `{status, body, json, errors}` object rather
-than an `Error` — as `LivewireRequestFailed: … HTTP <status>`, fingerprinted by status. Without that
-restatement every server failure collapses into one `Object captured as exception with keys: …` issue
-whose stack is the minified SDK, so it reads as if Watchtower itself were crashing.
-
-`resources/js/noise.js` runs before it: it drops events whose `navigator.userAgent` is a crawler and
-fingerprints every chunk-load failure as `['chunk-load-error']`. Core applies the same two rules at ingest
-(`BotDetector`, `Fingerprinter`), so keep its `BOT_USER_AGENT` in step with core's.
-
-Session Replay adds three more helpers (`replay-config.js`, `replay-link.js`, `replay-integration.js`), all six files
-publish under the `watchtower-js` tag, and every one except `watchtower.js` and `replay-integration.js` is deliberately
-import-free so it can be unit-tested without a bundler or npm install; `noise.js` takes the user agent as an argument.
-
 ## Domain documentation
 
 [`.ai/documents/index.md`](.ai/documents/index.md) maps the docs; read the relevant one before working in its domain.
-Session Replay (browser helpers, standalone storage, the UI player) is documented there. rrweb owns the player's stage
-`div`: React must never render children into it.
+rrweb owns the replay player's stage `div`: React must never render children into it.
 
 ## Core first
 
@@ -67,7 +17,8 @@ Ingest logic is shared with the central Watchtower server (`/Users/phatchai/www/
 [`phattarachai/watchtower-core`](https://github.com/phattarachai/watchtower-core) (sibling checkout at
 `/Users/phatchai/www/packages/watchtower-core`). Before changing how an event is parsed, decoded, scrubbed,
 normalized, trimmed or fingerprinted, make the change in core so the server gets it too. This package keeps only the
-Laravel wiring: config → constructor arguments, queue/cache/DB, routes, the Sentry SDK hooks.
+Laravel wiring: config → constructor arguments, queue/cache/DB, routes, the Sentry SDK hooks, and its own safeguards
+(`SelfCaptureGuard`, `IngestThrottle`, queue backpressure, `watchtower:doctor`).
 
 - Core is framework-free: no `illuminate/*`, no `config()`. Everything arrives through constructor arguments.
 - Order: core PR → core release (a tag and a GitHub release, which pings Packagist) → bump `phattarachai/watchtower-core`
@@ -75,30 +26,13 @@ Laravel wiring: config → constructor arguments, queue/cache/DB, routes, the Se
 - If a fix can't wait for a core release, ship it here and open a follow-up to move it into core. Don't leave a
   permanent fork of core logic in this package.
 
-Laravel-specific safeguards stay here: `SelfCaptureGuard` (queue events), `IngestThrottle` (RateLimiter), queue
-backpressure, and `watchtower:doctor`.
-
 ## Tests
 
-```bash
-composer test       # both suites
-composer test:php   # vendor/bin/pest
-composer test:js    # node --test tests/js/*.test.mjs — no npm dependency, Node's built-in runner
-```
-
-## Verify
-
-```bash
-php artisan watchtower:test
-```
-
-Then check the issues page on the upstream Watchtower instance.
+`composer test` runs both suites; the JS one is `node --test tests/js/*.test.mjs`, Node's built-in runner with no npm dependency.
 
 ## Canonical skill
 
-The package ships the canonical Claude skill at `resources/boost/skills/watchtower-error-tracking/`. Laravel Boost auto-discovers it on `php artisan boost:install --skills`.
-
-When editing the skill, keep `SKILL.md` and `reference.md` in sync with `src/Console/InstallCommand.php` (especially the MCP registration behavior).
-`connect.md`, `SKILL.md` and `reference.md` repeat the installer's MCP entry (name, URL, `headersHelper`), and the
-`watchtower:doctor` "Claude MCP" advisory checks for it. `new-issues.sh` (tested by `tests/js/new-issues.test.mjs`) and
+The package ships the canonical Claude skill at `resources/boost/skills/watchtower-error-tracking/`. Keep `SKILL.md`,
+`reference.md` and `connect.md` in step with the MCP entry `src/Console/InstallCommand.php` writes
+([install.md](.ai/documents/install.md)). `new-issues.sh` (tested by `tests/js/new-issues.test.mjs`) and
 `reference.md` § "Event payload shape" follow the central server's REST shapes.

@@ -12,10 +12,7 @@ use Phattarachai\WatchtowerLaravel\Server\Models\Event;
 use Phattarachai\WatchtowerLaravel\Server\Models\IssueGroup;
 
 /**
- * The unresolved errors a fixing tool should look at, in the same shape as the
- * central server's endpoint. The payload is an allowlist: title, counts, where
- * it happened and the stack trace, with emails and long numbers masked. No
- * user, cookie, header, request body, query string or breadcrumb leaves here.
+ * @see .ai/documents/read-api.md
  */
 class FixCandidates
 {
@@ -79,10 +76,6 @@ class FixCandidates
             ->where('environment', 'not like', '%.local');
     }
 
-    /**
-     * An exception message can quote what a customer typed: an email, a phone
-     * number, a national id. URLs lose their query string for the same reason.
-     */
     private function mask(string $text): string
     {
         return (string) preg_replace(

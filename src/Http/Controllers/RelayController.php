@@ -95,8 +95,7 @@ class RelayController
     }
 
     /**
-     * In dual mode an unset WATCHTOWER_DSN falls back to SENTRY_LARAVEL_DSN,
-     * this app's own project: forwarding there would store every event twice.
+     * @see .ai/documents/relay.md
      *
      * @param  array{host: string, prefix: string}  $dsn
      */
