@@ -7,8 +7,7 @@ namespace Phattarachai\WatchtowerLaravel\Server\Models;
 use Illuminate\Support\Carbon;
 
 /**
- * A credential for the read API only: it names the projects it reads, always
- * expires, and is stored as a hash.
+ * @see .ai/documents/read-api.md
  *
  * @property int $id
  * @property string $name
@@ -27,7 +26,7 @@ class ReadToken extends WatchtowerModel
 
     /**
      * @param  list<int>  $projectIds
-     * @return array{0: self, 1: string} the row and the plaintext, which is never available again
+     * @return array{0: self, 1: string}
      */
     public static function mint(string $name, array $projectIds, Carbon $expiresAt): array
     {

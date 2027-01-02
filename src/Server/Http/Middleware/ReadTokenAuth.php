@@ -10,8 +10,7 @@ use Phattarachai\WatchtowerLaravel\Server\Models\ReadToken;
 use Symfony\Component\HttpFoundation\Response;
 
 /**
- * Read tokens come in the Authorization header only: a query string ends up in
- * access logs. DSN keys and MCP tokens are never accepted here.
+ * @see .ai/documents/read-api.md
  */
 class ReadTokenAuth
 {

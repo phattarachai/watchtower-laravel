@@ -19,8 +19,7 @@ namespace Phattarachai\WatchtowerLaravel\Support;
 final class Dsn
 {
     /**
-     * `prefix` is what sits in front of the project id: empty for a central
-     * server, `watchtower` for a DSN that names a standalone host.
+     * @see .ai/documents/relay.md
      *
      * @return ParsedDsn|null
      */
@@ -62,11 +61,7 @@ final class Dsn
     }
 
     /**
-     * Where the relay posts an envelope. A central server has the relay
-     * endpoint, which reads the project from the envelope. A standalone host
-     * takes it on the project's own ingest endpoint, so the envelope's DSN
-     * picks the project (backend and browser may be two) as long as it names
-     * the configured host; anything else goes to the configured project.
+     * @see .ai/documents/relay.md
      *
      * @param  ParsedDsn  $configured
      */
